@@ -1,5 +1,5 @@
 from itertools import batched
-from typing import TYPE_CHECKING, List, Optional, Tuple
+from typing import TYPE_CHECKING, List, Optional, Tuple, Union
 
 import asyncpg
 import discord
@@ -157,66 +157,8 @@ class Admin(commands.Cog):
 
         return emojis
 
-    @commands.hybrid_group()
-    @commands.has_guild_permissions(manage_roles=True)
-    async def roles(self, ctx: GuildContext) -> None:
-        """Several commands related to role creation/management."""
-
-        default_role = await self.get_default_role(ctx.guild.id)
-        if default_role is None:
-            await ctx.reply('No default role found.')
-            return
-
-        role_id = default_role.id
-        await ctx.reply(
-            f'The default role for this guild is: {role_id}. Newly joined members will automatically be assigned this role.'
-        )
-
-    @roles.command(name='set')
-    async def default(self, ctx: GuildContext, role: discord.Role) -> None:
-        """Sets the default role for this guild.
-
-        Args:
-            role (discord.Role): The role to set as the default role.
-        """
-
-        guild_id = ctx.guild.id
-        role_id = role.id
-
-        old_role = await self.get_default_role(guild_id)
-        if old_role is not None:
-            confirm = await ctx.confirm(
-                title='Default role found',
-                msg=f'Apparently, a default role exists but it was deleted: `{role.name}`. Is this true?',
-            )
-
-            if confirm is None:
-                raise AdminError('You took too long. Default role has not been affected.')
-            elif not confirm:
-                await ctx.reply('\N{OK HAND SIGN} Kept old role.')
-                return
-
-            # delete old role then
-            query = """DELETE FROM GuildDefaultRole WHERE guild_id=$1"""
-            await self.pool.execute(query, guild_id)
-
-        if ctx.me.top_role <= role:
-            raise AdminError('Could not set role: The role is greater or equal than my own role in the hierarchy.')
-
-        async with self.pool.acquire() as conn:
-            try:
-                query = """INSERT INTO GuildDefaultRole (guild_id, role_id) VALUES (
-                    $1,
-                    $2
-                )"""
-                await conn.execute(query, guild_id, role_id)
-                await ctx.reply(f'Default role is set to: `{role.name}`')
-                ctx.default_role = role
-            except Exception:
-                raise AdminError('An unknown (internal) error occured.')
-
     @commands.hybrid_group(name='emojis')
-    @commands.has_guild_permissions(manage_messages=True)
+    @commands.has_permissions(manage_messages=True)
     async def emoji(self, ctx: GuildContext):
         """Commands to manage emojis.
         Args:
@@ -224,35 +166,40 @@ class Admin(commands.Cog):
         """
 
     @emoji.command()
-    async def ban(self, ctx: GuildContext, emoji_id, reason: str) -> None:
-        """Bans an emoji.
-        Args:
-            emoji (int): The Emoji ID to ban from the server.
-            reason (str): The message that pops up when a user reacts/sends an emoji.
-        """
+    @commands.has_guild_permissions(manage_emojis=True)
+    async def ban(
+        self,
+        ctx: GuildContext,
+        emoji: Union[discord.PartialEmoji, int],
+        *,
+        reason: str = 'No reason provided.',
+    ) -> None:
+        """Bans an emoji from the server."""
+        emoji_id: Union[int, None] = emoji.id if isinstance(emoji, discord.PartialEmoji) else emoji
 
-        try:
-            emoji_id = int(emoji_id)
-        except ValueError:
-            raise AdminError('\N{WHITE QUESTION MARK ORNAMENT} Emoji ID must be a number.')
+        if emoji_id is None:
+            raise AdminError('\N{WHITE QUESTION MARK ORNAMENT} Unknown emoji.')
 
-        config = await self.get_banned_emoji_info(int(emoji_id), ctx.guild.id)
-        if hasattr(config, 'reason'):
-            await ctx.reply(f'Apparently, the emoji ID: `{emoji_id}` is already banned.')
+        if emoji_id <= 0:
+            raise AdminError('\N{WHITE QUESTION MARK ORNAMENT} Emoji ID must be a valid positive number.')
+
+        config = await self.get_banned_emoji_info(emoji_id, ctx.guild.id)
+        if config is not None:
+            await ctx.reply(f'Emoji ID `{emoji_id}` is already banned.')
             return
 
-        async with self.pool.acquire() as conn:
-            query = """INSERT INTO BannedEmoji (emoji_id, guild_id, reason) VALUES (
-                        $1, $2, $3    
-                    )
-            """
-            try:
-                await conn.execute(query, int(emoji_id), ctx.guild.id, reason)
-                await ctx.reply(f'Banned emoji ID: {emoji_id}')
-            except Exception as ex:
-                print(str(ex))
-                await ctx.reply('An internal error occured.')
-                return
+        query = """
+            INSERT INTO BannedEmoji (emoji_id, guild_id, reason)
+            VALUES ($1, $2, $3)
+            ON CONFLICT (emoji_id, guild_id) DO NOTHING
+        """
+        try:
+            async with self.pool.acquire() as conn:
+                await conn.execute(query, emoji_id, ctx.guild.id, reason)
+        except Exception:
+            await ctx.reply('An internal error occurred.')
+            return
+        await ctx.reply(f'Banned emoji ID: `{emoji_id}`')
 
     @emoji.command()
     async def bans(self, ctx: GuildContext) -> None:

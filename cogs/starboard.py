@@ -153,59 +153,59 @@ class Starboard(commands.Cog):
             return clean_content
 
     def handle_attachment(self, message: discord.Message, embed: discord.Embed):
-        attachments: List[discord.Attachment] = message.attachments
+        if not message.attachments:
+            return
 
-        if len(attachments) > 0:
-            first = attachments[0]
-            file_extension = first.filename
+        first = message.attachments[0]
+        mime = (first.content_type or '').split(';')[0].lower()
+        is_image = mime in ALLOWED_MIMES or first.filename.lower().endswith(VALID_IMAGE_ATTACHMENTS)
 
-            if first.content_type in ALLOWED_MIMES or file_extension.endswith(VALID_IMAGE_ATTACHMENTS):
-                embed.add_field(name='Image', value=f'[Download]({first.url})', inline=False)
+        if is_image:
+            embed.add_field(name='Image', value=f'[Download]({first.url})', inline=False)
+            if not embed.image:
                 embed.set_image(url=first.url)
-            else:
-                embed.add_field(name='File', value=f'[View content]({message.jump_url})', inline=False)
+        else:
+            embed.add_field(name='File', value=f'[View content]({message.jump_url})', inline=False)
+
+        # count the remaining pieces of the attachment list
+        attachment_len = len(message.attachments)
+        if attachment_len > 1:
+            boi = len(message.attachments) - 1
+            embed.add_field(name='More attachments', value=f'+{boi} more on [original message]({message.jump_url})', inline=False)
 
     def parse_metadata(self, message: discord.Message, embed: discord.Embed):
         self.handle_attachment(message, embed)
 
-        clean_msg = message.clean_content
-        if not len(clean_msg) <= 0:
+        if message.clean_content:
+            clean_msg = self.handle_message_length(message.clean_content, message.jump_url)
             embed.add_field(name='Message', value=clean_msg, inline=False)
 
-        snapshots = message.message_snapshots
-        if not snapshots == []:
-            first = snapshots[0]
+        if message.message_snapshots:
+            first = message.message_snapshots[0]
             fwd_content = self.handle_message_length(first.content, message.jump_url)
             cached_msg = first.cached_message
 
             if cached_msg is not None:
-                who = cached_msg.author
-                where = cached_msg.guild
-                embed.add_field(name='From...', value=f'[{where.name}]({cached_msg.jump_url})', inline=False)
-                embed.add_field(name='Original author', value=f'{who.name}', inline=False)
-                embed.add_field(name='Message', value=f'{fwd_content}', inline=False)
+                origin = cached_msg.guild.name if cached_msg.guild else 'Direct Message'
+                embed.add_field(name='From...', value=f'[{origin}]({cached_msg.jump_url})', inline=False)
+                embed.add_field(name='Original author', value=cached_msg.author.name, inline=False)
+                if fwd_content:
+                    embed.add_field(name='Message', value=fwd_content, inline=False)
                 self.handle_attachment(cached_msg, embed)
-            else:
-                if len(fwd_content) > 0:
-                    embed.add_field(name='(Forwarded) Message', value=f'{fwd_content}', inline=False)
+            elif fwd_content:
+                embed.add_field(name='(Forwarded) Message', value=fwd_content, inline=False)
 
         ref = message.reference
-        if ref is not None:
+        if ref and ref.resolved and not isinstance(ref.resolved, discord.DeletedReferencedMessage):
             resolved = ref.resolved
-            if resolved is not None:
-                if resolved is discord.DeletedReferencedMessage:
-                    return
-                src_msg = resolved.clean_content  # type: ignore
-                src_msg = self.handle_message_length(src_msg, resolved.jump_url)  # type: ignore
-                who = resolved.author
-                name = who.name
-                if name == message.author.name:
-                    name = 'Themselves'
-                embed.add_field(name='Replying to...', value=f'{name}', inline=False)
-                if resolved.embeds == []:
-                    if not len(src_msg) == 0:
-                        embed.add_field(name='Source', value=f'> {src_msg}', inline=False)
-                    self.handle_attachment(resolved, embed)
+            reply_target = 'Themselves' if resolved.author.id == message.author.id else resolved.author.name
+            embed.add_field(name='Replying to...', value=reply_target, inline=False)
+
+            if not resolved.embeds:
+                src_msg = self.handle_message_length(resolved.clean_content, resolved.jump_url)
+                if src_msg:
+                    embed.add_field(name='Source', value=f'> {src_msg}', inline=False)
+            self.handle_attachment(resolved, embed)
 
     async def create_star_message(self, message: discord.Message, stars: int) -> Tuple[str, discord.Embed, discord.ui.View]:
         embed_col = self.get_color_brightness(stars)
@@ -450,6 +450,7 @@ class Starboard(commands.Cog):
             await ctx.reply('An unknown error occured.')
             return
 
+    @commands.has_permissions(manage_guild=True)
     @starboard.group(name='threshold', invoke_without_command=True)
     @starboard_only()
     async def _threshold(self, ctx: StarContext) -> None:
@@ -459,7 +460,7 @@ class Starboard(commands.Cog):
         await ctx.reply(f"A message needs: {starboard.post_requirement} \N{WHITE MEDIUM STAR}'s to become a Starboard post.")
 
     @_threshold.command()
-    @commands.bot_has_guild_permissions(manage_guild=True)
+    @commands.has_permissions(manage_guild=True)
     @starboard_only()
     async def set(self, ctx: StarContext, amount: int):
         """Sets the starboard threshold to a new value."""

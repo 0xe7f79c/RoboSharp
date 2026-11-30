@@ -154,6 +154,24 @@ class Misc(commands.Cog):
 
     @commands.is_owner()
     @commands.command(hidden=True)
+    async def announce(self, ctx: GuildContext, guild_id: int, channel_id: int, message: str):
+        guild = ctx.bot.get_guild(guild_id)
+        if guild is None:
+            return await ctx.reply('\N{WHITE QUESTION MARK ORNAMENT} Unknown guild.')
+
+        channel = await guild.fetch_channel(channel_id)
+        if channel is None:
+            return await ctx.reply('\N{WHITE QUESTION MARK ORNAMENT} Unknown channel.')
+
+        try:
+            if isinstance(channel, discord.TextChannel):
+                return await channel.send(message)
+            return await ctx.reply('\N{WHITE QUESTION MARK ORNAMENT} Broken/Invalid channel type.')
+        except discord.Forbidden:
+            await ctx.reply('Invalid permissions to send to this channel.')
+
+    @commands.is_owner()
+    @commands.command(hidden=True)
     async def clear(self, ctx: GuildContext, scope: str = SCOPE_COPY_GUILD) -> None:
         """Clears the command tree for this guild."""
 
