@@ -480,6 +480,7 @@ class Starboard(commands.Cog):
 
     @starboard.command()
     @starboard_only()
+    @commands.has_permissions(manage_guild=True)
     async def lock(self, ctx: StarContext) -> None:
         """
         Locks the Starboard.
@@ -498,6 +499,7 @@ class Starboard(commands.Cog):
 
     @starboard.command()
     @starboard_only()
+    @commands.has_permissions(manage_guild=True)
     async def unlock(self, ctx: StarContext) -> None:
         """
         Unlocks the Starboard.
