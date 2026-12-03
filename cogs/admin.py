@@ -1,6 +1,6 @@
 import re
 from itertools import batched
-from typing import TYPE_CHECKING, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, List, Optional, Tuple
 
 import asyncpg
 import discord
@@ -19,6 +19,13 @@ class AdminError(ValueError, AppCommandError):
 
 EMOJI_PER_PAGE = 4
 EMOJI_REGEX = re.compile(r'<a?:\w+:(\d+)>')
+
+
+class EmojiOrIDConverter(commands.Converter[discord.PartialEmoji]):
+    async def convert(self, ctx: commands.Context, argument: str) -> discord.PartialEmoji:
+        if argument.isdigit():
+            return discord.PartialEmoji(name='unknown', id=int(argument))
+        return await commands.PartialEmojiConverter().convert(ctx, argument)
 
 
 class BannedEmojiConfig:
@@ -177,13 +184,12 @@ class Admin(commands.Cog):
     async def ban(
         self,
         ctx: GuildContext,
-        emoji: Union[discord.PartialEmoji, int],
+        emoji: discord.PartialEmoji = commands.parameter(converter=EmojiOrIDConverter),
         *,
         reason: str = 'No reason provided.',
     ) -> None:
         """Bans an emoji from the server."""
-        emoji_id: Union[int, None] = emoji.id if isinstance(emoji, discord.PartialEmoji) else emoji
-
+        emoji_id = emoji.id
         if emoji_id is None:
             raise AdminError('\N{WHITE QUESTION MARK ORNAMENT} Unknown emoji.')
 
