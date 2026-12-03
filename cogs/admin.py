@@ -1,6 +1,6 @@
 import re
 from itertools import batched
-from typing import TYPE_CHECKING, List, Optional, Tuple
+from typing import TYPE_CHECKING, List, Optional, Set, Tuple
 
 import asyncpg
 import discord
@@ -134,6 +134,11 @@ class Admin(commands.Cog):
                 return None
 
             return role
+
+    async def get_banned_ids(self, guild_id: int) -> Set[int]:
+        """Fetches the banned ID's from the database."""
+        rows = await self.pool.fetch('SELECT emoji_id FROM BannedEmoji WHERE guild_id=$1', guild_id)
+        return {row['emoji_id'] for row in rows}
 
     async def get_banned_emoji_info(self, emoji_id: int, guild_id: int) -> Optional[BannedEmojiConfig]:
         async with self.pool.acquire() as conn:
