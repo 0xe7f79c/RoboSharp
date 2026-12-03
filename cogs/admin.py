@@ -1,3 +1,4 @@
+import re
 from itertools import batched
 from typing import TYPE_CHECKING, List, Optional, Tuple, Union
 
@@ -17,6 +18,7 @@ class AdminError(ValueError, AppCommandError):
 
 
 EMOJI_PER_PAGE = 4
+EMOJI_REGEX = re.compile(r'<a?:\w+:(\d+)>')
 
 
 class BannedEmojiConfig:
@@ -256,67 +258,45 @@ class Admin(commands.Cog):
                 return await ctx.reply('An internal error occured.')
 
     @commands.Cog.listener()
-    async def on_message(self, msg: discord.Message):
-
-        if msg.guild is None:
+    async def on_message(self, msg: discord.Message) -> None:
+        if msg.guild is None or msg.author.bot:
             return
 
-        content = msg.content
-
-        emojis = await self.grab_emojis(msg.guild.id)
-        if emojis is None:
+        used = {int(m) for m in EMOJI_REGEX.findall(msg.content)}
+        if not used:
             return
 
-        # if the bot sent it then it mightve been the ban reply above
-        if msg.author.bot:
+        banned = await self.get_banned_ids(msg.guild.id)
+        if banned.isdisjoint(used):
+            # the banned emoji was not used
             return
 
-        for emoji_data in emojis:
-            emoji_id = emoji_data[0]
-            if str(emoji_id) in content:
-                try:
-                    await msg.delete()
-                    return
-                except discord.Forbidden:
-                    # do nothing
-                    return
+        try:
+            await msg.delete()
+        except (discord.Forbidden, discord.NotFound):
+            pass
 
     @commands.Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
-        channel = await self.bot.fetch_channel(payload.channel_id)
-        msg = await channel.fetch_message(payload.message_id)
-
-        if msg.guild is None:
+        if payload.guild_id is None or payload.user_id == self.bot.user.id:
             return
 
-        if payload.user_id == self.bot.user.id:
+        emoji_id = payload.emoji.id
+        if emoji_id is None:
             return
 
-        reactions = msg.reactions
-        if not reactions:
-            # this could happen weirdly enough
+        banned = await self.grab_emojis(payload.guild_id)
+        if not banned or emoji_id not in {e[0] for e in banned}:
+            # emoji ID was unicode, we cant ban this
             return
 
-        banned_emojis = await self.grab_emojis(payload.guild_id)
-        if banned_emojis is None:
-            return
+        channel = self.bot.get_partial_messageable(payload.channel_id, guild_id=payload.guild_id)
+        message = channel.get_partial_message(payload.message_id)
 
-        for emoji_data in banned_emojis:
-            emoji_id = emoji_data[0]
-            for reaction in reactions:
-                reacted = reaction.emoji
-                if not hasattr(reacted, 'id'):
-                    continue
-
-                if reacted.id == emoji_id:
-                    try:
-                        user = self.bot.get_user(payload.user_id)
-                        if user is None:
-                            return
-                        await reaction.remove(user)
-                        return
-                    except discord.Forbidden:
-                        return
+        try:
+            await message.remove_reaction(payload.emoji, discord.Object(payload.user_id))
+        except (discord.Forbidden, discord.NotFound):
+            pass
 
 
 async def setup(bot: RSharp) -> None:
