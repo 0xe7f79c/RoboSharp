@@ -1,0 +1,1 @@
+ALTER TABLE BannedEmoji ADD COLUMN IF NOT EXISTS image_hash TEXT;
