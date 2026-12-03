@@ -185,7 +185,7 @@ class Admin(commands.Cog):
         """
 
     @emoji.command()
-    @commands.has_guild_permissions(manage_emojis=True)
+    @commands.has_permissions(manage_messages=True)
     async def ban(
         self,
         ctx: GuildContext,
@@ -220,6 +220,7 @@ class Admin(commands.Cog):
         await ctx.reply(f'Banned emoji ID: `{emoji_id}`')
 
     @emoji.command()
+    @commands.has_permissions(manage_messages=True)
     async def bans(self, ctx: GuildContext) -> None:
         """Lists the currently banned emojis."""
 
@@ -239,6 +240,7 @@ class Admin(commands.Cog):
         await ctx.send(view=view, embed=view.embed)
 
     @emoji.command()
+    @commands.has_permissions(manage_messages=True)
     async def unban(self, ctx: GuildContext, emoji_id: str) -> None:
         """Lifts the ban placed on an emoji.
 
