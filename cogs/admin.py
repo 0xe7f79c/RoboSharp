@@ -134,6 +134,11 @@ class Admin(commands.Cog):
                         WHERE guild_id=$1
                         AND emoji_id=$2"""
             record: asyncpg.Record = await conn.fetchrow(query, guild_id, emoji_id)
+
+            if record is None:
+                # no banned emoji
+                return None
+
             conf = BannedEmojiConfig(self.bot, guild_id, emoji_id, record)
             return conf
 
@@ -249,20 +254,6 @@ class Admin(commands.Cog):
                 return await ctx.reply(f'Unbanned Emoji ID: {emoji_id}.')
             except Exception:
                 return await ctx.reply('An internal error occured.')
-
-    @commands.Cog.listener()
-    async def on_member_join(self, member: discord.Member) -> None:
-        guild_id = member.guild.id
-
-        default_role = await self.get_default_role(guild_id)
-        if default_role is None:
-            return
-
-        try:
-            await member.add_roles(default_role, reason='(Guild configured) Default role added.')
-        except Exception:
-            # should probably handle this better but for resistivity purposes just handle it
-            return
 
     @commands.Cog.listener()
     async def on_message(self, msg: discord.Message):

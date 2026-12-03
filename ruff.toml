@@ -14,5 +14,8 @@ select = [
 ]
 
 ignore = [
-    "UP007", "ANN002", "ANN003", "ANN101", "ANN102",
+    "non-pep604-annotation-union",
+    "non-pep604-annotation-optional",
+    "non-pep585-annotation",
+    "deprecated-import"
 ]
