@@ -240,7 +240,7 @@ class Starboard(commands.Cog):
         if starboard_channel is None:
             raise StarboardError('\N{NO ENTRY} Starboard not found.')
 
-        perms = starboard_channel.permissions_for(self.bot.user)
+        perms = starboard_channel.permissions_for(starboard_channel.guild.me)
         if not (perms.send_messages and perms.read_messages):
             # no permissions
             # exit out
