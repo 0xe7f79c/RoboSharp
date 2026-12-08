@@ -115,21 +115,14 @@ class Starboard(commands.Cog):
         return '\N{SPARKLES}'
 
     def get_color_brightness(self, stars: int) -> discord.Color:
-        r_min = 0
-        r_max = 10
+        start = (255, 244, 170)
+        end = (255, 140, 30)
 
-        if stars < r_min:
-            stars = r_min
-        elif stars > r_max:
-            stars = r_max
+        half = 10
+        t = stars / (stars + half)
 
-        max_b = 255
-        min_b = 0  # highest brightness
-        blue = max_b - (max_b - min_b) * (stars - r_min) / (r_max - r_min)
-        red = 255
-        green = 255
-
-        return discord.Color.from_rgb(int(red), int(green), int(blue))
+        r, g, b = (int(start[i] + (end[i] - start[i]) * t) for i in range(3))
+        return discord.Color.from_rgb(r, g, b)
 
     async def get_message(self, channel_id: int, message_id: int, *, acknowledged: bool = False) -> Optional[discord.Message]:
         if not acknowledged:
@@ -153,7 +146,7 @@ class Starboard(commands.Cog):
         else:
             return clean_content
 
-    def handle_attachment(self, message: discord.Message, embed: discord.Embed):
+    def handle_attachment(self, message: discord.Message, embed: discord.Embed, *, reply: bool = False):
         if not message.attachments:
             return
 
@@ -162,7 +155,11 @@ class Starboard(commands.Cog):
         is_image = mime in ALLOWED_MIMES or first.filename.lower().endswith(VALID_IMAGE_ATTACHMENTS)
 
         if is_image:
-            embed.add_field(name='Image', value=f'[Download]({first.url})', inline=False)
+            label = 'Image'
+            if reply:
+                label = 'Image (On the original msesage)'
+
+            embed.add_field(name=label, value=f'[Download]({first.url})', inline=False)
             if not embed.image:
                 embed.set_image(url=first.url)
         else:
@@ -206,7 +203,7 @@ class Starboard(commands.Cog):
                 src_msg = self.handle_message_length(resolved.clean_content, resolved.jump_url)
                 if src_msg:
                     embed.add_field(name='Source', value=f'> {src_msg}', inline=False)
-            self.handle_attachment(resolved, embed)
+            self.handle_attachment(resolved, embed, reply=True)
 
     async def create_star_message(self, message: discord.Message, stars: int) -> Tuple[str, discord.Embed, discord.ui.View]:
         embed_col = self.get_color_brightness(stars)
