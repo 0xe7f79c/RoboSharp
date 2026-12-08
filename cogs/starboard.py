@@ -90,7 +90,7 @@ class Starboard(commands.Cog):
         if isinstance(error, StarboardError):
             await ctx.send(str(error))
 
-    @tasks.loop(minutes=25, count=None)
+    @tasks.loop(minutes=60, count=None)
     async def clear_message_cache_loop(self) -> None:
         self.message_cache.clear()
 
@@ -131,18 +131,19 @@ class Starboard(commands.Cog):
 
         return discord.Color.from_rgb(int(red), int(green), int(blue))
 
-    async def get_message(self, channel_id: int, message_id: int) -> Optional[discord.Message]:
-        try:
-            if message_id in self.message_cache:
-                msg = self.message_cache[message_id]
+    async def get_message(self, channel_id: int, message_id: int, *, acknowledged: bool = False) -> Optional[discord.Message]:
+        if not acknowledged:
+            msg = self.message_cache.get(message_id)
+            if msg is not None:
                 return msg
-
+        try:
             channel = await self.bot.fetch_channel(channel_id)
             message = await channel.fetch_message(message_id)
-            self.message_cache.update({message_id: message})
-            return message
         except discord.NotFound:
             return None
+
+        self.message_cache[message_id] = message
+        return message
 
     def handle_message_length(self, clean_content: str, jump_url: str) -> str:
         if len(clean_content) > MAX_FIELD_LEN:
@@ -242,15 +243,14 @@ class Starboard(commands.Cog):
         if starboard_channel is None:
             raise StarboardError('\N{NO ENTRY} Starboard not found.')
 
-        overwrites = starboard_channel.overwrites_for(self.bot.user)
-
-        if not (overwrites.send_messages and overwrites.read_messages and overwrites.manage_messages):
-            raise StarboardError(
-                f'\N{NO ENTRY SIGN} I do not have permissions to send/manage messages in {starboard_channel.mention}.'
-            )
+        perms = starboard_channel.permissions_for(self.bot.user)
+        if not (perms.send_messages and perms.read_messages):
+            # no permissions
+            # exit out
+            return
 
         try:
-            message = await self.get_message(payload.channel_id, payload.message_id)
+            message = await self.get_message(payload.channel_id, payload.message_id, acknowledged=True)
 
             if message is None:
                 raise StarboardError('\N{WARNING SIGN} The message was deleted.')
@@ -267,65 +267,71 @@ class Starboard(commands.Cog):
         if starboard.locked:
             raise StarboardError('\N{NO ENTRY SIGN} Starboard is locked.')
 
-        if not overwrites.send_messages and not overwrites.manage_messages:
-            raise StarboardError(
-                f'\N{NO ENTRY SIGN} I do not have permissions to send/manage messages in {starboard_channel.mention}.'
-            )
-
         if stars < starboard.post_requirement:
             return
 
-        async with self.pool.acquire(timeout=50) as conn:
-            big_ahh_query = """
-                WITH inserted AS (
-                        INSERT INTO StarEntry (message_id, guild_id, author_id)
-                        VALUES ($1, $2, $3)
-                    
-                        ON CONFLICT(message_id) DO UPDATE SET
-                        total_stars = $4
-                        RETURNING message_id, bot_message_id, created_on
-                )
-                SELECT Starer.user_id, bot_message_id, created_on
-                FROM inserted LEFT JOIN Starer
-                ON inserted.message_id = Starer.message_id
-                """
+        query = """
+            WITH entry AS (
+                INSERT INTO StarEntry (message_id, guild_id, author_id, total_stars)
+                VALUES ($1, $2, $3, $5)
+                ON CONFLICT (message_id) DO UPDATE SET total_stars = $5
+                RETURNING message_id, bot_message_id
+            ),
+            starer AS (
+                INSERT INTO Starer (user_id, message_id, guild_id)
+                SELECT $4, message_id, $2 FROM entry
+                ON CONFLICT DO NOTHING
+                RETURNING 1
+            )
+            SELECT entry.bot_message_id, EXISTS (SELECT 1 FROM starer) AS boi
+            FROM entry
+        """
 
-            record: asyncpg.Record = await conn.fetchrow(
-                big_ahh_query,
+        async with self.pool.acquire(timeout=10) as conn:
+            record = await conn.fetchrow(
+                query,
                 payload.message_id,
                 payload.guild_id,
                 payload.message_author_id,
+                payload.user_id,
                 stars,
+                timeout=5,
             )
 
-            bot_message_id = record[1]
-            # created_on = record[2]
-            content_message = await self.create_star_message(message, stars)
-            heading = content_message[0]
-            embed = content_message[1]
-            view = content_message[2]
+        if not record['boi']:
+            return
 
-            # create the new entry
+        bot_message_id = record['bot_message_id']
+        heading, embed, view = await self.create_star_message(message, stars)
+
+        if bot_message_id is not None:
             try:
-                query = """INSERT INTO Starer (user_id, message_id, guild_id) VALUES ($1, $2, $3)"""
-                await conn.execute(query, payload.user_id, payload.message_id, payload.guild_id)
-            except asyncpg.UniqueViolationError:
-                raise StarboardError('\N{WHITE QUESTION MARK ORNAMENT} You already starred this message.')
-
-            if bot_message_id is not None:
-                try:
-                    bot_entry_message = await self.get_message(starboard_channel.id, bot_message_id)
-                    if bot_entry_message is None:
-                        raise StarboardError('\N{WARNING SIGN} Could not find the bots original message.')
-                    await bot_entry_message.edit(content=heading, embed=embed, view=view)
+                bot_entry_message = await self.get_message(starboard_channel.id, bot_message_id)
+                if bot_entry_message is None:
+                    # prob deleted
+                    # just leave here in that case
                     return
-                except discord.Forbidden:
-                    return
+                await bot_entry_message.edit(content=heading, embed=embed, view=view)
+            except discord.HTTPException:
+                pass
+            return
 
-            bot_message = await starboard_channel.send(content=heading, embed=embed, view=view)
-            content_id = bot_message.id
-            query = """UPDATE StarEntry SET bot_message_id=$1 WHERE message_id=$2"""
-            await conn.execute(query, content_id, message.id)
+        bot_message = await starboard_channel.send(content=heading, embed=embed, view=view)
+        try:
+            result = await self.pool.execute(
+                'UPDATE StarEntry SET bot_message_id = $1 WHERE message_id = $2 AND bot_message_id IS NULL',
+                bot_message.id,
+                message.id,
+                timeout=10,
+            )
+        except Exception:
+            await bot_message.delete()
+            return
+
+        if result == 'UPDATE 0':
+            # cheap fix in the rare case of a race condition
+            # ...this entire method may need to be rewritten...
+            await bot_message.delete()
 
     @commands.Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
@@ -336,37 +342,58 @@ class Starboard(commands.Cog):
 
     @commands.Cog.listener()
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
+        if payload.guild_id is None:
+            return
+
         starboard = await self.get_starboard(payload.guild_id)
-        if starboard.channel is None:
+        channel = starboard.channel
+        if channel is None:
             return
 
-        query = """SELECT bot_message_id FROM StarEntry WHERE message_id=$1"""
-        record = await self.pool.fetchrow(query, payload.message_id)
-
-        if record is None:
+        self.message_cache.pop(payload.message_id, None)
+        if payload.channel_id == channel.id:
+            query = """
+            WITH removed AS (
+                DELETE FROM StarEntry WHERE bot_message_id = $1 RETURNING message_id
+            ) DELETE FROM Starer WHERE message_id IN (SELECT message_id FROM removed)
+            """
+            await self.pool.execute(
+                query,
+                payload.message_id,
+                timeout=10,
+            )
             return
 
-        bot_message_id = record[0]
+        # the original message was deleted
+        # im not gonna hold you gang ive been copying straight from pgadmin4
+        query = """
+        WITH removed AS (
+            DELETE FROM StarEntry WHERE message_id = $1 RETURNING bot_message_id
+        ),
+        starers AS (
+            DELETE FROM Starer WHERE message_id = $1
+        )
+        SELECT bot_message_id FROM removed
+        """
+        record = await self.pool.fetchrow(
+            query,
+            payload.message_id,
+            timeout=10,
+        )
 
-        async with self.pool.acquire(timeout=50) as conn:
-            conn: asyncpg.Connection
-            query = """DELETE FROM StarEntry WHERE message_id=$1"""
-            await conn.execute(query, payload.message_id)
+        if record is None or record['bot_message_id'] is None:
+            return
 
-            try:
-                if bot_message_id is None:
-                    return
-                try:
-                    message = await self.get_message(starboard.channel_id, bot_message_id)
-                    if message is None:
-                        return
-                    await message.delete()
-                except discord.Forbidden:
-                    raise StarboardError('\N{WARNING SIGN} Could not access message due to permission level.')
-            except discord.DiscordServerError:
-                return
-            except Exception:
-                return
+        bot_message_id = record['bot_message_id']
+
+        # immediately remove from the cache
+        self.message_cache.pop(bot_message_id, None)
+        try:
+            await channel.get_partial_message(bot_message_id).delete()
+        except discord.NotFound:
+            pass
+        except discord.HTTPException:
+            return
 
     @commands.hybrid_group(fallback='create')
     @commands.has_permissions(manage_guild=True)
@@ -475,7 +502,7 @@ class Starboard(commands.Cog):
 
         query = """UPDATE Starboards SET post_requirement=$1 WHERE guild_id=$2"""
         await self.pool.execute(query, amount, ctx.guild.id)
-        starboard.post_requirement = 3
+        starboard.post_requirement = amount
         return await ctx.reply(f"\N{OK HAND SIGN} Requirement changed to: {amount} \N{WHITE MEDIUM STAR}'s")
 
     @starboard.command()
