@@ -18,18 +18,22 @@ class AdminError(ValueError, AppCommandError):
 
 
 EMOJI_PER_PAGE = 4
-EMOJI_REGEX = re.compile(r'<a?:\w+:(\d+)>')
+EMOJI_REGEX = re.compile(r"<a?:\w+:(\d+)>")
 
 
 class EmojiOrIDConverter(commands.Converter[discord.PartialEmoji]):
-    async def convert(self, ctx: commands.Context, argument: str) -> discord.PartialEmoji:
+    async def convert(
+        self, ctx: commands.Context, argument: str
+    ) -> discord.PartialEmoji:
         if argument.isdigit():
-            return discord.PartialEmoji(name='unknown', id=int(argument))
+            return discord.PartialEmoji(name="unknown", id=int(argument))
         return await commands.PartialEmojiConverter().convert(ctx, argument)
 
 
 class BannedEmojiConfig:
-    def __init__(self, bot: RSharp, guild_id: int, emoji_id: int, record: asyncpg.Record) -> None:
+    def __init__(
+        self, bot: RSharp, guild_id: int, emoji_id: int, record: asyncpg.Record
+    ) -> None:
         self.guild_id = guild_id
         self.emoji_id = emoji_id
 
@@ -47,13 +51,19 @@ class BannedEmojiConfig:
 
 
 class BanEmojiPages(discord.ui.View):
-    def __init__(self, author_id: int, record_list: List[BannedEmojiConfig], *, timeout=180):
+    def __init__(
+        self, author_id: int, record_list: List[BannedEmojiConfig], *, timeout=180
+    ):
         super().__init__(timeout=timeout)
-        self.embed = discord.Embed(title='Currently banned emojis', color=discord.Color.og_blurple())
+        self.embed = discord.Embed(
+            title="Currently banned emojis", color=discord.Color.og_blurple()
+        )
         self.author_id = author_id
 
         # ghetto pagination but idgaf
-        self.pages = list(batched(record_list, n=EMOJI_PER_PAGE)) if record_list else [()]
+        self.pages = (
+            list(batched(record_list, n=EMOJI_PER_PAGE)) if record_list else [()]
+        )
         self.num_pages = len(self.pages)
         self.current_page = 0
 
@@ -61,21 +71,25 @@ class BanEmojiPages(discord.ui.View):
 
     def form_page(self) -> None:
         self.embed.clear_fields()
-        self.embed.title = f'Page: {self.current_page + 1}/{self.num_pages}'
+        self.embed.title = f"Page: {self.current_page + 1}/{self.num_pages}"
 
         if not self.pages or not self.pages[self.current_page]:
-            self.embed.description = 'No emojis.'
+            self.embed.description = "No emojis."
             return
 
         for content in self.pages[self.current_page]:
             emoji_id = content.emoji_id
             reason = content.reason
             if reason is None:
-                reason = 'No reason given.'
-            self.embed.add_field(name=f'ID: `{emoji_id}`', value=f'Reason: `{reason}`', inline=False)
+                reason = "No reason given."
+            self.embed.add_field(
+                name=f"ID: `{emoji_id}`", value=f"Reason: `{reason}`", inline=False
+            )
 
-    @discord.ui.button(label='<<')
-    async def back_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+    @discord.ui.button(label="<<")
+    async def back_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
         if self.current_page > 0:
             self.current_page -= 1
             self.form_page()
@@ -83,8 +97,10 @@ class BanEmojiPages(discord.ui.View):
         else:
             await interaction.response.defer()
 
-    @discord.ui.button(label='>>')
-    async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+    @discord.ui.button(label=">>")
+    async def next_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
         if self.current_page < self.num_pages - 1:
             self.current_page += 1
             self.form_page()
@@ -94,7 +110,7 @@ class BanEmojiPages(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
-            await interaction.followup.send('I did not ask you.', ephemeral=True)
+            await interaction.followup.send("I did not ask you.", ephemeral=True)
             return False
         return True
 
@@ -107,7 +123,7 @@ class Admin(commands.Cog):
         self.pool = self.bot.pool
 
     def cog_emoji(self) -> str:
-        return '\N{INPUT SYMBOL FOR NUMBERS}'
+        return "\N{INPUT SYMBOL FOR NUMBERS}"
 
     async def cog_command_error(self, ctx, error):
         if isinstance(error, Exception):
@@ -115,7 +131,7 @@ class Admin(commands.Cog):
             if isinstance(error, AdminError):
                 return await ctx.send(str(error))
             elif isinstance(error, asyncpg.DataError):
-                return await ctx.send('The provided value is too big.')
+                return await ctx.send("The provided value is too big.")
 
     async def get_default_role(self, guild_id: int) -> Optional[discord.Role]:
         """Returns the Guilds default role."""
@@ -137,10 +153,14 @@ class Admin(commands.Cog):
 
     async def get_banned_ids(self, guild_id: int) -> Set[int]:
         """Fetches the banned ID's from the database."""
-        rows = await self.pool.fetch('SELECT emoji_id FROM BannedEmoji WHERE guild_id=$1', guild_id)
-        return {row['emoji_id'] for row in rows}
+        rows = await self.pool.fetch(
+            "SELECT emoji_id FROM BannedEmoji WHERE guild_id=$1", guild_id
+        )
+        return {row["emoji_id"] for row in rows}
 
-    async def get_banned_emoji_info(self, emoji_id: int, guild_id: int) -> Optional[BannedEmojiConfig]:
+    async def get_banned_emoji_info(
+        self, emoji_id: int, guild_id: int
+    ) -> Optional[BannedEmojiConfig]:
         async with self.pool.acquire() as conn:
             query = """SELECT
                         reason AS "reason"
@@ -176,7 +196,7 @@ class Admin(commands.Cog):
 
         return emojis
 
-    @commands.hybrid_group(name='emojis')
+    @commands.hybrid_group(name="emojis")
     @commands.has_permissions(manage_messages=True)
     async def emoji(self, ctx: GuildContext):
         """Commands to manage emojis.
@@ -191,19 +211,21 @@ class Admin(commands.Cog):
         ctx: GuildContext,
         emoji: discord.PartialEmoji = commands.parameter(converter=EmojiOrIDConverter),
         *,
-        reason: str = 'No reason provided.',
+        reason: str = "No reason provided.",
     ) -> None:
         """Bans an emoji from the server."""
         emoji_id = emoji.id
         if emoji_id is None:
-            raise AdminError('\N{WHITE QUESTION MARK ORNAMENT} Unknown emoji.')
+            raise AdminError("\N{WHITE QUESTION MARK ORNAMENT} Unknown emoji.")
 
         if emoji_id <= 0:
-            raise AdminError('\N{WHITE QUESTION MARK ORNAMENT} Emoji ID must be a valid positive number.')
+            raise AdminError(
+                "\N{WHITE QUESTION MARK ORNAMENT} Emoji ID must be a valid positive number."
+            )
 
         config = await self.get_banned_emoji_info(emoji_id, ctx.guild.id)
         if config is not None:
-            await ctx.reply(f'Emoji ID `{emoji_id}` is already banned.')
+            await ctx.reply(f"Emoji ID `{emoji_id}` is already banned.")
             return
 
         query = """
@@ -215,9 +237,9 @@ class Admin(commands.Cog):
             async with self.pool.acquire() as conn:
                 await conn.execute(query, emoji_id, ctx.guild.id, reason)
         except Exception:
-            await ctx.reply('An internal error occurred.')
+            await ctx.reply("An internal error occurred.")
             return
-        await ctx.reply(f'Banned emoji ID: `{emoji_id}`')
+        await ctx.reply(f"Banned emoji ID: `{emoji_id}`")
 
     @emoji.command()
     @commands.has_permissions(manage_messages=True)
@@ -228,11 +250,13 @@ class Admin(commands.Cog):
         record = await self.pool.fetch(query, ctx.guild.id)
 
         if record is None or record == []:
-            return await ctx.reply('\N{WHITE QUESTION MARK ORNAMENT} You have not banned any emojis for this server.')
+            return await ctx.reply(
+                "\N{WHITE QUESTION MARK ORNAMENT} You have not banned any emojis for this server."
+            )
 
         converted_record = []
         for data in record:
-            emoji_id = data['emoji_id']
+            emoji_id = data["emoji_id"]
             config = BannedEmojiConfig(self.bot, ctx.guild.id, emoji_id, data)
             converted_record.append(config)
 
@@ -253,22 +277,26 @@ class Admin(commands.Cog):
         try:
             emoji_id = int(emoji_id)
         except ValueError:
-            raise AdminError('\N{WHITE QUESTION MARK ORNAMENT} Emoji ID must be a number.')
+            raise AdminError(
+                "\N{WHITE QUESTION MARK ORNAMENT} Emoji ID must be a number."
+            )
 
         emoji = await self.get_banned_emoji_info(emoji_id, guild_id)
-        if not hasattr(emoji, 'reason'):
-            return await ctx.send('\N{WHITE QUESTION MARK ORNAMENT} That emoji ID is not banned.')
+        if not hasattr(emoji, "reason"):
+            return await ctx.send(
+                "\N{WHITE QUESTION MARK ORNAMENT} That emoji ID is not banned."
+            )
 
         async with self.pool.acquire(timeout=200) as conn:
-            msg = f'Emoji ID: `{emoji_id}`'
-            msg += f'Reason: `{emoji.reason}`'
+            msg = f"Emoji ID: `{emoji_id}`"
+            msg += f"Reason: `{emoji.reason}`"
 
             try:
                 query = """DELETE FROM BannedEmoji WHERE guild_id=$1 AND emoji_id=$2"""
                 await conn.execute(query, guild_id, emoji_id)
-                return await ctx.reply(f'Unbanned Emoji ID: {emoji_id}.')
+                return await ctx.reply(f"Unbanned Emoji ID: {emoji_id}.")
             except Exception:
-                return await ctx.reply('An internal error occured.')
+                return await ctx.reply("An internal error occured.")
 
     @commands.Cog.listener()
     async def on_message(self, msg: discord.Message) -> None:
@@ -290,7 +318,9 @@ class Admin(commands.Cog):
             pass
 
     @commands.Cog.listener()
-    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
+    async def on_raw_reaction_add(
+        self, payload: discord.RawReactionActionEvent
+    ) -> None:
         if payload.guild_id is None or payload.user_id == self.bot.user.id:
             return
 
@@ -303,11 +333,15 @@ class Admin(commands.Cog):
             # emoji ID was unicode, we cant ban this
             return
 
-        channel = self.bot.get_partial_messageable(payload.channel_id, guild_id=payload.guild_id)
+        channel = self.bot.get_partial_messageable(
+            payload.channel_id, guild_id=payload.guild_id
+        )
         message = channel.get_partial_message(payload.message_id)
 
         try:
-            await message.remove_reaction(payload.emoji, discord.Object(payload.user_id))
+            await message.remove_reaction(
+                payload.emoji, discord.Object(payload.user_id)
+            )
         except (discord.Forbidden, discord.NotFound):
             pass
 

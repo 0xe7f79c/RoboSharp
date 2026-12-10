@@ -1,9 +1,10 @@
-from typing import TYPE_CHECKING, Dict, Optional, Tuple
+import asyncio
+from typing import TYPE_CHECKING, Dict, List, Optional, Union
 
 import asyncpg
 import discord
 from discord.app_commands import AppCommandError
-from discord.ext import commands, tasks
+from discord.ext import commands
 from discord.ext.commands._types import Check
 
 from cogs.utils.context import GuildContext
@@ -16,10 +17,17 @@ class ValidStarChannel(discord.TextChannel):
     pass
 
 
-MAX_FIELD_LEN = 120
-ALLOWED_MIMES = ['image/jpeg', 'image/webp', 'image/png', 'image/gif']
-VALID_IMAGE_ATTACHMENTS = ('.jpg', '.jpeg', '.png', '.webp', '.gif')
-UNKNOWN_ICON_URL = 'https://media1.giphy.com/media/v1.Y2lkPTc5MGI3NjExcGt0eHB6azZzdGVnb2l6Y3NwcW14MHI4bWNua2tpc2ZhNG9ranRiaiZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9cw/YhxdbIJZHVHMDmyHJp/giphy.gif'
+MAX_FIELD_LEN = 1000
+VALID_IMAGE_MIMES = (
+    "image/jpeg",
+    "image/png",
+    "image/gif",
+    "image/webp",
+)
+
+VALID_IMAGE_ATTACHMENTS = (".jpg", ".jpeg", ".png", ".gif", ".webp")
+GIF_PROVIDERS = ("klipy.com", "giphy.com", "tenor.com", "imgur.com")
+THUMBNAIL_TYPES = ("gifv", "image", "video")
 
 
 class GuildStarboard:
@@ -28,12 +36,12 @@ class GuildStarboard:
         self.guild_id = guild_id
 
         if record is not None:
-            self.channel_id = record['channel_id']
-            self.post_requirement = record['post_requirement']
-            self.created_on = record['created_on']
-            self.locked = record['locked']
+            self.channel_id: int = record["channel_id"]
+            self.post_requirement = record["post_requirement"]
+            self.created_on = record["created_on"]
+            self.locked = record["locked"]
         else:
-            self.channel_id = None
+            self.channel_id: int = None
 
     @property
     def channel(self) -> Optional[discord.TextChannel]:
@@ -41,6 +49,13 @@ class GuildStarboard:
         if not isinstance(channel, discord.TextChannel):
             return None
         return channel
+
+    @property
+    def guild(self) -> Optional[discord.Guild]:
+        guild = self.bot.get_guild(self.guild_id)
+        if guild is None:
+            return None
+        return guild
 
 
 class StarContext(GuildContext):
@@ -53,11 +68,13 @@ def starboard_only() -> Check[StarContext]:
             return False
 
         guild_id = ctx.guild.id
-        star_cog: Starboard = ctx.bot.get_cog('Starboard')
+        star_cog: Starboard = ctx.bot.get_cog("Starboard")  # type: ignore
         starboard = await star_cog.get_starboard(guild_id)
 
         if starboard.channel is None:
-            await ctx.reply('\N{NO ENTRY SIGN} Could not find/access this guilds Starboard.')
+            await ctx.reply(
+                "\N{NO ENTRY SIGN} Could not find/access this guilds Starboard."
+            )
             return False
 
         ctx.starboard = starboard
@@ -70,6 +87,26 @@ class StarboardError(ValueError, AppCommandError):
     pass
 
 
+class StarMessageContainer:
+    def __init__(
+        self, heading: str, embeds: Union[List[discord.Embed], discord.Embed]
+    ) -> None:
+        self.heading = heading
+        self.embeds: Union[List[discord.Embed], discord.Embed] = embeds
+
+        if isinstance(self.embeds, list):
+            self.embed = self.embeds
+        else:
+            self.embed = [self.embeds]
+
+    async def send_to(self, starboard: GuildStarboard) -> Optional[discord.Message]:
+        channel: Optional[discord.TextChannel] = starboard.channel
+        if channel:
+            return await channel.send(content=self.heading, embeds=self.embed)
+        else:
+            return None
+
+
 class Starboard(commands.Cog):
     """Dynamically updating pins for your server."""
 
@@ -77,22 +114,53 @@ class Starboard(commands.Cog):
         self.bot = bot
         self.pool = bot.pool
 
-        # message id -> message
-        self.message_cache: Dict[int, discord.Message] = {}
-        self.clear_message_cache_loop.start()
+        self._guild_transaction_lock: Dict[int, asyncio.Lock] = {}
+        self._message_cache: Dict[int, discord.Message] = {}
 
     def cog_emoji(self) -> str:
-        return '\N{DIZZY SYMBOL}'
+        return "\N{DIZZY SYMBOL}"
+
+    async def get_message(
+        self, channel_id: int, message_id: int, *, stale: bool = False
+    ) -> Optional[discord.Message]:
+        """Returns or adds a message from the internal processing cache.
+
+        Args:
+            channel_id (int): The ID of the origin channel
+            message_id (int): The message itselfs ID.
+            stale (bool, optional): Whether or not to update the message via re-fetch. Defaults to False.
+
+        Returns:
+            Optional[discord.Message]: The `discord.Message` if successful. None otherwise.
+        """
+        if not stale:
+            msg = self._message_cache.get(message_id)
+            if msg is not None:
+                return msg
+        try:
+            # this is better bc that way we can be a bit greedy with the api requests
+            channel = self.bot.get_channel(channel_id)
+            if channel is None:
+                # not cached so re-fetch
+                channel = await self.bot.fetch_channel(channel_id)
+
+            if not isinstance(channel, discord.abc.Messageable):
+                return None
+
+            message = await channel.fetch_message(message_id)  # type: ignore
+        except discord.NotFound:
+            return None
+        except discord.Forbidden:
+            return None
+
+        self._message_cache[message_id] = message
+        return message
 
     async def cog_command_error(self, ctx, error) -> None:
         if isinstance(error, commands.HybridCommandError):
             error = error.original
         if isinstance(error, StarboardError):
             await ctx.send(str(error))
-
-    @tasks.loop(minutes=60, count=None)
-    async def clear_message_cache_loop(self) -> None:
-        self.message_cache.clear()
 
     async def get_starboard(self, guild_id: int) -> GuildStarboard:
         query = """SELECT
@@ -104,441 +172,173 @@ class Starboard(commands.Cog):
         record = await self.pool.fetchrow(query, guild_id)
         return GuildStarboard(self.bot, guild_id, record)
 
-    def get_emoji(self, stars: int) -> str:
-        if 0 <= stars < 3:
-            return '\N{WHITE MEDIUM STAR}'
-        elif 3 <= stars < 6:
-            return '\N{GLOWING STAR}'
-        elif 6 <= stars < 9:
-            return '\N{DIZZY SYMBOL}'
+    def get_emoji(self, count: int) -> str:
+        """Returns an emoji associated with the provided star count.
 
-        return '\N{SPARKLES}'
+        Args:
+            count (int): The number of stars an emoji has.
 
-    def get_color_brightness(self, stars: int) -> discord.Color:
-        start = (255, 244, 170)
-        end = (255, 140, 30)
+        Returns:
+            str: The emoji associated with the provided count.
+        """
+        if 4 <= count <= 7:
+            return "\N{GLOWING STAR}"
+        elif 8 <= count <= 11:
+            return "\N{DIZZY SYMBOL}"
+        elif count >= 12:
+            return "\N{SPARKLES}"
 
-        half = 10
-        t = stars / (stars + half)
+        return "\N{WHITE MEDIUM STAR}"
 
-        r, g, b = (int(start[i] + (end[i] - start[i]) * t) for i in range(3))
-        return discord.Color.from_rgb(r, g, b)
+    async def create_star_message(
+        self, stars: int, message: discord.Message
+    ) -> Optional[StarMessageContainer]:
+        author = message.author
 
-    async def get_message(self, channel_id: int, message_id: int, *, acknowledged: bool = False) -> Optional[discord.Message]:
-        if not acknowledged:
-            msg = self.message_cache.get(message_id)
-            if msg is not None:
-                return msg
-        try:
-            channel = await self.bot.fetch_channel(channel_id)
-            message = await channel.fetch_message(message_id)
-        except discord.NotFound:
+        if author.bot:
+            await message.add_reaction("\N{NO ENTRY}")
             return None
 
-        self.message_cache[message_id] = message
-        return message
+        author_pfp_url: str = author.display_avatar.url
 
-    def handle_message_length(self, clean_content: str, jump_url: str) -> str:
-        if len(clean_content) > MAX_FIELD_LEN:
-            content = f'{clean_content[0:MAX_FIELD_LEN]}'
-            content += f'[...]({jump_url})'
-            return content
-        else:
-            return clean_content
+        heading_emoji = self.get_emoji(stars)
 
-    def handle_attachment(self, message: discord.Message, embed: discord.Embed, *, reply: bool = False):
-        if not message.attachments:
-            return
+        original_message_id = message.id
+        original_jump_url = message.jump_url
 
-        first = message.attachments[0]
-        mime = (first.content_type or '').split(';')[0].lower()
-        is_image = mime in ALLOWED_MIMES or first.filename.lower().endswith(VALID_IMAGE_ATTACHMENTS)
+        heading = f"{heading_emoji} (ID: #{original_message_id})"
 
-        if is_image:
-            label = 'Image'
-            if reply:
-                label = 'Image (On the original msesage)'
+        embed = discord.Embed(url=original_jump_url)
+        embed.set_author(name=author.display_name, icon_url=author_pfp_url)
 
-            embed.add_field(name=label, value=f'[Download]({first.url})', inline=False)
-            if not embed.image:
-                embed.set_image(url=first.url)
-        else:
-            embed.add_field(name='File', value=f'[View content]({message.jump_url})', inline=False)
+        content = message.clean_content
+        if len(content) > MAX_FIELD_LEN:
+            content = f"{content[:MAX_FIELD_LEN]}..."
 
-        # count the remaining pieces of the attachment list
-        attachment_len = len(message.attachments)
-        if attachment_len > 1:
-            boi = len(message.attachments) - 1
-            embed.add_field(name='More attachments', value=f'+{boi} more on [original message]({message.jump_url})', inline=False)
+        image_urls: List[str] = []
+        attachments = message.attachments
+        if attachments != []:
+            for attachment in attachments:
+                url = attachment.url
+                if (
+                    len(image_urls) <= 3
+                    and attachment.content_type in VALID_IMAGE_MIMES
+                ):
+                    image_urls.append(url)
+        elif message.embeds:
+            inner_embed: discord.Embed = message.embeds[0]
+            if inner_embed.type in THUMBNAIL_TYPES:
+                if inner_embed.image:
+                    url: Optional[str] = inner_embed.image.url
+                    if url:
+                        image_urls.append(url)
+                elif inner_embed.thumbnail:
+                    url: Optional[str] = inner_embed.thumbnail.url
+                    if url:
+                        image_urls.append(url)
 
-    def parse_metadata(self, message: discord.Message, embed: discord.Embed):
-        self.handle_attachment(message, embed)
+            if (
+                any(p in content.lower() for p in GIF_PROVIDERS)
+                and len(content.split()) == 1
+            ):
+                content = ""
 
-        if message.clean_content:
-            clean_msg = self.handle_message_length(message.clean_content, message.jump_url)
-            embed.add_field(name='Message', value=clean_msg, inline=False)
+        if content:
+            embed.add_field(name="Message", value=content, inline=False)
 
-        if message.message_snapshots:
-            first = message.message_snapshots[0]
-            fwd_content = self.handle_message_length(first.content, message.jump_url)
-            cached_msg = first.cached_message
+        gallery_pieces = [embed]
+        if image_urls:
+            boi = image_urls[0]
+            embed.set_image(url=boi)
+            main_embed_url = embed.url
+            for url in image_urls[1:4]:
+                image_embed = discord.Embed(url=main_embed_url)
+                image_embed.set_image(url=url)
+                gallery_pieces.append(image_embed)
 
-            if cached_msg is not None:
-                origin = cached_msg.guild.name if cached_msg.guild else 'Direct Message'
-                embed.add_field(name='From...', value=f'[{origin}]({cached_msg.jump_url})', inline=False)
-                embed.add_field(name='Original author', value=cached_msg.author.name, inline=False)
-                if fwd_content:
-                    embed.add_field(name='Message', value=fwd_content, inline=False)
-                self.handle_attachment(cached_msg, embed)
-            elif fwd_content:
-                embed.add_field(name='(Forwarded) Message', value=fwd_content, inline=False)
-
-        ref = message.reference
-        if ref and ref.resolved and not isinstance(ref.resolved, discord.DeletedReferencedMessage):
-            resolved = ref.resolved
-            reply_target = 'Themselves' if resolved.author.id == message.author.id else resolved.author.name
-            embed.add_field(name='Replying to...', value=reply_target, inline=False)
-
-            if not resolved.embeds:
-                src_msg = self.handle_message_length(resolved.clean_content, resolved.jump_url)
-                if src_msg:
-                    embed.add_field(name='Source', value=f'> {src_msg}', inline=False)
-            self.handle_attachment(resolved, embed, reply=True)
-
-    async def create_star_message(self, message: discord.Message, stars: int) -> Tuple[str, discord.Embed, discord.ui.View]:
-        embed_col = self.get_color_brightness(stars)
-        embed = discord.Embed(color=embed_col)
-
-        display_emoji = self.get_emoji(stars)
-        heading = f'{display_emoji} {stars} | {message.channel.mention}'
-
-        author_name = message.author.name
-        author_icon: Optional[discord.Asset] = message.author.avatar
-        if author_icon is None:
-            embed.set_author(name=author_name, icon_url=UNKNOWN_ICON_URL)
-        else:
-            embed.set_author(name=author_name, icon_url=author_icon.url)
-
-        self.parse_metadata(message, embed)
-
-        button = discord.ui.Button(
-            style=discord.ButtonStyle.green,
-            label='Jump to message',
-            url=message.jump_url,
-        )
-
-        view = discord.ui.View(timeout=None)
-        view.add_item(button)
-        return (heading, embed, view)
-
-    async def add_star(self, payload: discord.RawReactionActionEvent) -> None:
-        if str(payload.emoji) != '\N{WHITE MEDIUM STAR}':
-            return
-
-        starboard = await self.get_starboard(payload.guild_id)
-        starboard_channel = starboard.channel
-        if starboard_channel is None:
-            raise StarboardError('\N{NO ENTRY} Starboard not found.')
-
-        perms = starboard_channel.permissions_for(starboard_channel.guild.me)
-        if not (perms.send_messages and perms.read_messages):
-            # no permissions
-            # exit out
-            return
-
-        try:
-            message = await self.get_message(payload.channel_id, payload.message_id, acknowledged=True)
-
-            if message is None:
-                raise StarboardError('\N{WARNING SIGN} The message was deleted.')
-
-        except discord.Forbidden:
-            raise StarboardError('\N{NO ENTRY SIGN} Permission error: Could not find message.')
-
-        stars = 0
-        for reaction in message.reactions:
-            if str(reaction.emoji) == '\N{WHITE MEDIUM STAR}':
-                stars = reaction.count
-                break
-
-        if starboard.locked:
-            raise StarboardError('\N{NO ENTRY SIGN} Starboard is locked.')
-
-        if stars < starboard.post_requirement:
-            return
-
-        query = """
-            WITH entry AS (
-                INSERT INTO StarEntry (message_id, guild_id, author_id, total_stars)
-                VALUES ($1, $2, $3, $5)
-                ON CONFLICT (message_id) DO UPDATE SET total_stars = $5
-                RETURNING message_id, bot_message_id
-            ),
-            starer AS (
-                INSERT INTO Starer (user_id, message_id, guild_id)
-                SELECT $4, message_id, $2 FROM entry
-                ON CONFLICT DO NOTHING
-                RETURNING 1
-            )
-            SELECT entry.bot_message_id, EXISTS (SELECT 1 FROM starer) AS boi
-            FROM entry
-        """
-
-        async with self.pool.acquire(timeout=10) as conn:
-            record = await conn.fetchrow(
-                query,
-                payload.message_id,
-                payload.guild_id,
-                payload.message_author_id,
-                payload.user_id,
-                stars,
-                timeout=5,
-            )
-
-        if not record['boi']:
-            return
-
-        bot_message_id = record['bot_message_id']
-        heading, embed, view = await self.create_star_message(message, stars)
-
-        if bot_message_id is not None:
-            try:
-                bot_entry_message = await self.get_message(starboard_channel.id, bot_message_id)
-                if bot_entry_message is None:
-                    # prob deleted
-                    # just leave here in that case
-                    return
-                await bot_entry_message.edit(content=heading, embed=embed, view=view)
-            except discord.HTTPException:
-                pass
-            return
-
-        bot_message = await starboard_channel.send(content=heading, embed=embed, view=view)
-        try:
-            result = await self.pool.execute(
-                'UPDATE StarEntry SET bot_message_id = $1 WHERE message_id = $2 AND bot_message_id IS NULL',
-                bot_message.id,
-                message.id,
-                timeout=10,
-            )
-        except Exception:
-            await bot_message.delete()
-            return
-
-        if result == 'UPDATE 0':
-            # cheap fix in the rare case of a race condition
-            # ...this entire method may need to be rewritten...
-            await bot_message.delete()
-
-    @commands.Cog.listener()
-    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
-        chan = await self.bot.fetch_channel(payload.channel_id)
-        msg = await chan.fetch_message(payload.message_id)
-        self.message_cache.update({payload.message_id: msg})
-        await self.add_star(payload)
-
-    @commands.Cog.listener()
-    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
-        if payload.guild_id is None:
-            return
-
-        starboard = await self.get_starboard(payload.guild_id)
-        channel = starboard.channel
-        if channel is None:
-            return
-
-        self.message_cache.pop(payload.message_id, None)
-        if payload.channel_id == channel.id:
-            query = """
-            WITH removed AS (
-                DELETE FROM StarEntry WHERE bot_message_id = $1 RETURNING message_id
-            ) DELETE FROM Starer WHERE message_id IN (SELECT message_id FROM removed)
-            """
-            await self.pool.execute(
-                query,
-                payload.message_id,
-                timeout=10,
-            )
-            return
-
-        # the original message was deleted
-        # im not gonna hold you gang ive been copying straight from pgadmin4
-        query = """
-        WITH removed AS (
-            DELETE FROM StarEntry WHERE message_id = $1 RETURNING bot_message_id
-        ),
-        starers AS (
-            DELETE FROM Starer WHERE message_id = $1
-        )
-        SELECT bot_message_id FROM removed
-        """
-        record = await self.pool.fetchrow(
-            query,
-            payload.message_id,
-            timeout=10,
-        )
-
-        if record is None or record['bot_message_id'] is None:
-            return
-
-        bot_message_id = record['bot_message_id']
-
-        # immediately remove from the cache
-        self.message_cache.pop(bot_message_id, None)
-        try:
-            await channel.get_partial_message(bot_message_id).delete()
-        except discord.NotFound:
-            pass
-        except discord.HTTPException:
-            return
-
-    @commands.hybrid_group(fallback='create')
-    @commands.has_permissions(manage_guild=True)
-    async def starboard(
-        self,
-        ctx: GuildContext,
-        category: discord.CategoryChannel,
-        *,
-        channel_name: str = 'starboard',
-    ) -> None:
-        """Creates a new starboard under a specific category."""
-        await ctx.defer()
-
-        guild_id = ctx.guild.id
-        starboard = await self.get_starboard(guild_id)
-        if hasattr(starboard, 'locked'):
-            if starboard.channel is None:
-                confirmation = await ctx.confirm(
-                    'The Starboard channel was deleted. Would you like to start over?',
-                    '\N{WHITE QUESTION MARK ORNAMENT} Could not find Starboard',
+        reference = message.reference
+        if reference:
+            resolved = reference.resolved
+            if (
+                not isinstance(resolved, discord.DeletedReferencedMessage)
+                and resolved is not None
+            ):
+                reference_author = resolved.author.display_name
+                embed.add_field(
+                    name="Replying to...", value=reference_author, inline=False
                 )
 
-                if confirmation is False:
-                    await ctx.reply('\N{WHITE QUESTION MARK ORNAMENT} Starboard creation aborted.')
-                    return
-                elif confirmation is None:
-                    await ctx.reply('You took too long. Aborted.')
-                    return
+        embed.add_field(
+            name="Original message", value=f"[Jump!]({original_jump_url})", inline=False
+        )
+        container = StarMessageContainer(heading=heading, embeds=gallery_pieces)
+        return container
 
-                query = """DELETE FROM Starboards WHERE guild_id=$1"""
-                await self.pool.execute(query, guild_id)
-            else:
-                await ctx.reply(f'It looks like you already have a Starboard for this server: {starboard.channel.mention}...')
-                return
-        try:
-            default_role = await ctx.default_role()
+    async def add_star(self, starboard: GuildStarboard, message_id: int) -> None:
+        guild: Optional[discord.Guild] = starboard.guild
+        if guild is None:
+            return
 
-            overwrites = {
-                ctx.me: discord.PermissionOverwrite(
-                    view_channel=True,
-                    manage_messages=True,
-                    send_messages=True,
-                    read_messages=True,
-                    pin_messages=True,
-                ),
-                default_role: discord.PermissionOverwrite(
-                    view_channel=True,
-                    manage_messages=False,
-                    send_messages=False,
-                    pin_messages=False,
-                ),
-            }
+        guild_id: int = guild.id
 
-            starboard_channel = await ctx.guild.create_text_channel(
-                channel_name,
-                reason=f'\N{DIZZY SYMBOL} Starboard created by: {ctx.author.name}. (ID: #{ctx.author.id})',
-                overwrites=overwrites,
-                category=category,
-            )
+        if guild_id not in self._guild_transaction_lock:
+            self._guild_transaction_lock[guild_id] = asyncio.Lock()
 
-            try:
-                query = """INSERT INTO Starboards (guild_id, channel_id) VALUES (
-                        $1,
-                        $2
-                )"""
-                await self.pool.execute(query, guild_id, starboard_channel.id)
-                await ctx.reply(f'\N{DIZZY SYMBOL} Starboard creation successful: {starboard_channel.mention}')
-
-            except Exception:
-                await ctx.reply('An unkown error occured.')
+        guild_lock: asyncio.Lock = self._guild_transaction_lock[guild_id]
+        async with guild_lock:
+            # check if the starboard itself is locked
+            if starboard.locked:
                 return
 
-        except discord.Forbidden:
-            await ctx.reply('\N{WHITE QUESTION MARK ORNAMENT} I do not have enough permissions to create this channel.')
+            async with self.bot.pool.acquire(timeout=50.0) as connection:
+                # perform transaction
+                await self._add_star(
+                    starboard, message_id, guild_id, connection=connection
+                )
+
+    async def remove_star(self, starboard: GuildStarboard, message_id: int) -> None:
+        guild: Optional[discord.Guild] = starboard.guild
+        if guild is None:
             return
 
-        except StarboardError:
-            return
+        guild_id: int = guild.id
 
-        except Exception:
-            await ctx.reply('An unknown error occured.')
-            return
+        if guild_id not in self._guild_transaction_lock:
+            self._guild_transaction_lock[guild_id] = asyncio.Lock()
 
-    @commands.has_permissions(manage_guild=True)
-    @starboard.group(name='threshold', invoke_without_command=True)
-    @starboard_only()
-    async def _threshold(self, ctx: StarContext) -> None:
-        """Shows many \N{WHITE MEDIUM STAR}'s a message needs."""
-        await ctx.defer()
-        starboard = ctx.starboard
-        await ctx.reply(f"A message needs: {starboard.post_requirement} \N{WHITE MEDIUM STAR}'s to become a Starboard post.")
+        guild_lock: asyncio.Lock = self._guild_transaction_lock[guild_id]
+        async with guild_lock:
+            # if its locked dont do anything
+            if starboard.locked:
+                return
 
-    @_threshold.command()
-    @commands.has_permissions(manage_guild=True)
-    @starboard_only()
-    async def set(self, ctx: StarContext, amount: int):
-        """Sets the starboard threshold to a new value."""
-        if amount > 50:
-            return await ctx.reply('\N{WHITE QUESTION MARK ORNAMENT} The requirement must be a reasonable amount.')
+            async with self.bot.pool.acquire(timeout=50.0) as connection:
+                # perform transaction
+                await self._remove_star(
+                    starboard, message_id, guild_id, connection=connection
+                )
 
-        starboard = ctx.starboard
-        if starboard.post_requirement == amount:
-            return await ctx.reply(
-                f"\N{WHITE QUESTION MARK ORNAMENT} The provided threshold is already set to {amount} \N{WHITE MEDIUM STAR}'s"
-            )
+    async def _add_star(
+        self, starboard: GuildStarboard, message_id: int, guild_id: int, *, connection
+    ) -> None:
+        """Creates a new starboard entry.
 
-        query = """UPDATE Starboards SET post_requirement=$1 WHERE guild_id=$2"""
-        await self.pool.execute(query, amount, ctx.guild.id)
-        starboard.post_requirement = amount
-        return await ctx.reply(f"\N{OK HAND SIGN} Requirement changed to: {amount} \N{WHITE MEDIUM STAR}'s")
-
-    @starboard.command()
-    @starboard_only()
-    @commands.has_permissions(manage_guild=True)
-    async def lock(self, ctx: StarContext) -> None:
+        Args:
+            starboard (GuildStarboard): The Starboard channel for the guild.
+            message_id (int): The message ID to be tracked
+            guild_id (int): The Guild ID the starboard resides in
         """
-        Locks the Starboard.
+
+    async def _remove_star(
+        self, starboard: GuildStarboard, message_id: int, guild_id: int, *, connection
+    ) -> None:
+        """Removes a star from an entry, or deletes the entry itself under threshold contraints.
+
+        Args:
+            starboard (GuildStarboard): The Starboard channel for the guild.
+            message_id (int): The message ID to be tracked
+            guild_id (int): The Guild ID the starboard resides in
         """
-        await ctx.defer()
-
-        starboard = ctx.starboard
-
-        if starboard.locked:
-            raise StarboardError('\N{WHITE QUESTION MARK ORNAMENT} Starboard is already locked.')
-
-        query = """UPDATE Starboards SET locked=$1 WHERE guild_id=$2"""
-        await self.pool.execute(query, True, ctx.guild.id)
-        starboard.locked = True
-        await ctx.reply('Starboard locked.')
-
-    @starboard.command()
-    @starboard_only()
-    @commands.has_permissions(manage_guild=True)
-    async def unlock(self, ctx: StarContext) -> None:
-        """
-        Unlocks the Starboard.
-        """
-        await ctx.defer()
-
-        starboard = ctx.starboard
-
-        if not starboard.locked:
-            raise StarboardError('\N{WHITE QUESTION MARK ORNAMENT} The starboard is already unlocked.')
-
-        query = """UPDATE Starboards SET locked=$1 WHERE guild_id=$2"""
-        await self.pool.execute(query, False, ctx.guild.id)
-        starboard.locked = False
-        await ctx.reply('Starboard unlocked.')
 
 
 async def setup(bot: RSharp) -> None:
