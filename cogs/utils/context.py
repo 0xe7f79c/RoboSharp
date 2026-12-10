@@ -15,9 +15,22 @@ if TYPE_CHECKING:
 
 
 class ConfirmationEmbed(discord.Embed):
-    def __init__(self, text: str = '', *, title=None, type: str = 'poll_result', url=None, timestamp=None) -> None:
+    def __init__(
+        self,
+        text: str = "",
+        *,
+        title=None,
+        type: str = "poll_result",
+        url=None,
+        timestamp=None
+    ) -> None:
         super().__init__(
-            color=discord.Color.og_blurple(), title='Confirm', type=type, url=url, description=text, timestamp=timestamp
+            color=discord.Color.og_blurple(),
+            title="Confirm",
+            type=type,
+            url=url,
+            description=text,
+            timestamp=timestamp,
         )
 
 
@@ -33,13 +46,19 @@ class ConfirmView(discord.ui.View):
             return False
         return True
 
-    @discord.ui.button(label='Yes', emoji='\N{WHITE HEAVY CHECK MARK}', style=discord.ButtonStyle.green)
-    async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
+    @discord.ui.button(
+        label="Yes", emoji="\N{WHITE HEAVY CHECK MARK}", style=discord.ButtonStyle.green
+    )
+    async def confirm(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
         self.value = True
         await interaction.response.defer()
         self.stop()
 
-    @discord.ui.button(label='No', emoji='\N{CROSS MARK}', style=discord.ButtonStyle.danger)
+    @discord.ui.button(
+        label="No", emoji="\N{CROSS MARK}", style=discord.ButtonStyle.danger
+    )
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.value = False
         await interaction.response.defer()
@@ -56,7 +75,7 @@ class RContext(commands.Context):
     async def confirm(
         self,
         msg: str,
-        title: str = 'Confirm?',
+        title: str = "Confirm?",
     ) -> Optional[bool]:
         """Sends a confirmation prompt. The visual result is an message
         with two emojis: \N{CROSS MARK}, and \N{WHITE HEAVY CHECK MARK}.
@@ -67,7 +86,9 @@ class RContext(commands.Context):
             bool: True representing the authors choice of 'yes', False otherwise.
         """
         view = ConfirmView(author_id=self.author.id)
-        message = await self.send(embed=ConfirmationEmbed(title=title, text=msg), view=view, ephemeral=True)
+        message = await self.send(
+            embed=ConfirmationEmbed(title=title, text=msg), view=view, ephemeral=True
+        )
         await view.wait()
         return view.value
 
@@ -78,7 +99,7 @@ class RContext(commands.Context):
             discord.Role: The default role of the guild. If one wasn't created via command, will
             resort to the everyone role.
         """
-        admin_cog: Admin = self.bot.get_cog('Admin')
+        admin_cog: Admin = self.bot.get_cog("Admin")
         role = await admin_cog.get_default_role(self.guild.id)
 
         if role is None:

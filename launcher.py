@@ -17,7 +17,7 @@ VANITY = r"""
                                     |_|    
 """
 
-extensions = ['cogs.starboard', 'cogs.admin', 'cogs.misc']
+extensions = ["cogs.starboard", "cogs.admin", "cogs.misc"]
 
 
 class Launcher:
@@ -33,7 +33,7 @@ class Launcher:
         bot.pool = await asyncpg.create_pool(self.pg_dsn)
 
     async def run(self) -> None:
-        async with self.bot as bot, LogHandler(log_type='discord') as logger:
+        async with self.bot as bot, LogHandler(log_type="discord") as logger:
             bot.log_handler = logger
             bot.logger = bot.log_handler.logger
 
@@ -42,9 +42,11 @@ class Launcher:
                 bot.logger.info(line)
 
             if self.remove_old_help:
-                bot.logger.info('Uninstalling default help...')
-                bot.remove_command('help')
-                bot.logger.warning(f'Default {self.prefix}help command removed. You may need to register your own.')
+                bot.logger.info("Uninstalling default help...")
+                bot.remove_command("help")
+                bot.logger.warning(
+                    f"Default {self.prefix}help command removed. You may need to register your own."
+                )
 
             await self.setup_pool(bot)
 
@@ -53,9 +55,9 @@ class Launcher:
             await bot.start(token=self.token)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     try:
         launcher = Launcher()
         asyncio.run(launcher.run())
     except KeyboardInterrupt:
-        print('R.Sharp is now disconnected (keyboard interrupt)')
+        print("R.Sharp is now disconnected (keyboard interrupt)")

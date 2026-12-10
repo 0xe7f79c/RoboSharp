@@ -47,4 +47,4 @@ class RSharp(commands.Bot):
     ) -> None:
         content: str = str(exception)
         clazz: type = type(exception)
-        self.logger.info(f'{clazz.__name__}: {content}')
+        self.logger.info(f"{clazz.__name__}: {content}")

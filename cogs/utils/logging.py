@@ -1,11 +1,11 @@
 import logging
 from typing import Self
 
-LOG_FORMAT_TEMPLATE = '\033[33m%(asctime)s\033[0m - \033[36m%(levelname)s\033[0m: \033[37m%(message)s\033[0m'
+LOG_FORMAT_TEMPLATE = "\033[33m%(asctime)s\033[0m - \033[36m%(levelname)s\033[0m: \033[37m%(message)s\033[0m"
 
 
 class LogHandler:
-    def __init__(self, log_type: str = 'core') -> None:
+    def __init__(self, log_type: str = "core") -> None:
         self.logger: logging.Logger = logging.getLogger(log_type)
         self.handler: logging.StreamHandler = logging.StreamHandler()
 
