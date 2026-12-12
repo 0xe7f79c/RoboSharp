@@ -125,7 +125,7 @@ class Starboard(commands.Cog):
 
     @tasks.loop(minutes=10, count=None)
     async def cleanup_loop(self) -> None:
-        """Looping task to clear messages that currently under transaction (that is, message that arent locked)."""
+        """Looping task to clear stale messages (that is, message that arent locked)."""
         mutable = list(self._message_cache.items())
         for message_id, message in mutable:
             # check lock first so we dont wipe it out on the first pass
