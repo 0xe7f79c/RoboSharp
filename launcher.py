@@ -1,4 +1,5 @@
 import asyncio
+from typing import Sequence
 
 import asyncpg
 
@@ -37,7 +38,7 @@ class Launcher:
             bot.log_handler = logger
             bot.logger = bot.log_handler.logger
 
-            lines: list[str] = VANITY.splitlines()
+            lines: Sequence[str] = VANITY.splitlines()
             for line in lines:
                 bot.logger.info(line)
 

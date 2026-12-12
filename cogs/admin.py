@@ -144,7 +144,7 @@ class Admin(commands.Cog):
 
             role_id: int = record[0]
             guild = self.bot.get_guild(guild_id)
-            role = guild.get_role(role_id)
+            role: discord.Role | None = guild.get_role(role_id)
 
             if role is None:
                 return None
@@ -252,7 +252,7 @@ class Admin(commands.Cog):
         if record is None or record == []:
             return await ctx.reply(
                 "\N{WHITE QUESTION MARK ORNAMENT} You have not banned any emojis for this server."
-            )
+            )  # type: ignore
 
         converted_record = []
         for data in record:

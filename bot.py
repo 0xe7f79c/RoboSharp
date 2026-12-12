@@ -10,8 +10,6 @@ from cogs.utils.config import Config
 from cogs.utils.context import GuildContext, RContext
 from cogs.utils.logging import LogHandler
 
-DEBUG = True
-
 
 class RSharp(commands.Bot):
     log_handler: LogHandler
@@ -33,16 +31,27 @@ class RSharp(commands.Bot):
         return await super().get_context(origin, cls=RContext)
 
     async def on_message(self, message: Message) -> None:
-        if message.author.bot:
+        author = message.author
+
+        if author.bot:
             return None
 
+        origin: discord.Guild | None = message.guild
+        if origin is None:
+            return
+
+        server_name = origin.name
+        author_username: str = author.name
         content: str = message.clean_content
+
+        fmt = f"[{server_name}] {author_username}: {content}"
         self.logger.info(content)
+
         return await super().on_message(message)
 
     async def on_command_error(
         self,
-        context: Union[GuildContext, RContext],
+        context,
         exception: Exception,
     ) -> None:
         content: str = str(exception)

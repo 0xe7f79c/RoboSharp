@@ -6,7 +6,7 @@ import discord
 from discord.app_commands import AppCommandError
 from discord.ext import commands
 from discord.ext.commands._types import Check
-
+from discord.ext import tasks
 from cogs.utils.context import GuildContext
 
 if TYPE_CHECKING:
@@ -116,14 +116,41 @@ class Starboard(commands.Cog):
 
         self._guild_transaction_lock: Dict[int, asyncio.Lock] = {}
         self._message_cache: Dict[int, discord.Message] = {}
+        self._message_locks: Dict[int, asyncio.Lock] = {}
+
+        self.cleanup_loop.start()
 
     def cog_emoji(self) -> str:
         return "\N{DIZZY SYMBOL}"
 
+    @tasks.loop(minutes=10, count=None)
+    async def cleanup_loop(self) -> None:
+        """Looping task to clear messages that currently under transaction (that is, message that arent locked)."""
+        mutable = list(self._message_cache.items())
+        for message_id, message in mutable:
+            # check lock first so we dont wipe it out on the first pass
+            lock = self._message_locks[message_id]
+            if lock.locked():
+                continue
+
+            self._message_locks.pop(message_id, None)
+            self._message_cache.pop(message_id, None)
+
     async def get_message(
+        self, channel_id: int, message_id: int
+    ) -> Optional[discord.Message]:
+        if not message_id in self._message_locks:
+            self._message_locks[message_id] = asyncio.Lock()
+
+        message_lock = self._message_locks[message_id]
+        async with message_lock:
+            message = await self._get_message(channel_id, message_id)
+            return message
+
+    async def _get_message(
         self, channel_id: int, message_id: int, *, stale: bool = False
     ) -> Optional[discord.Message]:
-        """Returns or adds a message from the internal processing cache.
+        """Safe method that fetches or adds a message from the internal processing cache.
 
         Args:
             channel_id (int): The ID of the origin channel
@@ -148,9 +175,11 @@ class Starboard(commands.Cog):
                 return None
 
             message = await channel.fetch_message(message_id)  # type: ignore
-        except discord.NotFound:
-            return None
-        except discord.Forbidden:
+
+        except discord.HTTPException:
+            # stray fetches should not retain their lock and state
+            self._message_locks.pop(message_id, None)
+            self._message_cache.pop(message_id, None)
             return None
 
         self._message_cache[message_id] = message
@@ -190,15 +219,19 @@ class Starboard(commands.Cog):
 
         return "\N{WHITE MEDIUM STAR}"
 
-    async def create_star_message(
+    async def _create_message_metadata(
         self, stars: int, message: discord.Message
-    ) -> Optional[StarMessageContainer]:
+    ) -> StarMessageContainer:
+        """Returns a message container object contains the starboard message info.
+
+        Args:
+            stars (int): The amount of stars present in the message.
+            message (discord.Message): The message object reference to read from
+
+        Returns:
+            StarMessageContainer: The metadata class for the starboard message.
+        """
         author = message.author
-
-        if author.bot:
-            await message.add_reaction("\N{NO ENTRY}")
-            return None
-
         author_pfp_url: str = author.display_avatar.url
 
         heading_emoji = self.get_emoji(stars)
@@ -225,7 +258,7 @@ class Starboard(commands.Cog):
                     and attachment.content_type in VALID_IMAGE_MIMES
                 ):
                     image_urls.append(url)
-        elif message.embeds:
+        if (not image_urls) and message.embeds:
             inner_embed: discord.Embed = message.embeds[0]
             if inner_embed.type in THUMBNAIL_TYPES:
                 if inner_embed.image:
