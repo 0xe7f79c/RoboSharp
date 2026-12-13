@@ -15,9 +15,7 @@ class ConfigReader:
     def __init__(self, name: str) -> None:
         self.path = Path(name)
         if not self.path.exists():
-            raise FileNotFoundError(
-                f"The config file: {name} could not be found."
-            )
+            raise FileNotFoundError(f"The config file: {name} could not be found.")
         if self.path.is_dir():
             raise FileNotFoundError(
                 f"The config path cannot be a directory. (provided: {name})"
@@ -53,9 +51,7 @@ class Config:
         self._prefix: str = self.config_dict["prefix"]
         self._token: str = self.config_dict["token"]
         self._pg_dsn: str = self.config_dict["pg_dsn"]
-        self._remove_default_help: bool = self.config_dict[
-            "remove_default_help"
-        ]
+        self._remove_default_help: bool = self.config_dict["remove_default_help"]
         self._bunker_guild_id: str = self.config_dict["bunker_guild_id"]
 
     @property

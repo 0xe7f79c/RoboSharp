@@ -31,17 +31,15 @@ THUMBNAIL_TYPES = ("gifv", "image", "video")
 
 
 class GuildStarboard:
-    def __init__(
-        self, bot: RSharp, guild_id: int, record: asyncpg.Record
-    ) -> None:
-        self.bot = bot
-        self.guild_id = guild_id
+    def __init__(self, bot: RSharp, guild_id: int, record: asyncpg.Record) -> None:
+        self.bot: RSharp = bot
+        self.guild_id: int = guild_id
 
         if record is not None:
             self.channel_id: int = record["channel_id"]
-            self.post_requirement = record["post_requirement"]
+            self.post_requirement: int = record["post_requirement"]
             self.created_on = record["created_on"]
-            self.locked = record["locked"]
+            self.locked: bool = record["locked"]
         else:
             self.channel_id: int = None
 
@@ -101,9 +99,7 @@ class StarMessageContainer:
         else:
             self.embed = [self.embeds]
 
-    async def send_to(
-        self, starboard: GuildStarboard
-    ) -> Optional[discord.Message]:
+    async def send_to(self, starboard: GuildStarboard) -> Optional[discord.Message]:
         channel: Optional[discord.TextChannel] = starboard.channel
         if channel:
             return await channel.send(content=self.heading, embeds=self.embed)
@@ -119,9 +115,9 @@ class Starboard(commands.Cog):
         self.pool = bot.pool
 
         self._guild_transaction_lock: Dict[int, asyncio.Lock] = {}
-        self._message_cache: Dict[int, discord.Message] = {}
         self._message_locks: Dict[int, asyncio.Lock] = {}
 
+        self._message_cache: Dict[int, discord.Message] = {}
         self.cleanup_loop.start()
 
     def cog_emoji(self) -> str:
@@ -154,7 +150,7 @@ class Starboard(commands.Cog):
     async def _get_message(
         self, channel_id: int, message_id: int, *, stale: bool = False
     ) -> Optional[discord.Message]:
-        """Safe method that fetches or adds a message from the internal processing cache.
+        """Safe method that fetches or adds a messagefrom the internal processing cache.
 
         Args:
             channel_id (int): The ID of the origin channel
@@ -310,13 +306,11 @@ class Starboard(commands.Cog):
             value=f"[Jump!]({original_jump_url})",
             inline=False,
         )
-        container = StarMessageContainer(
-            heading=heading, embeds=gallery_pieces
-        )
+        container = StarMessageContainer(heading=heading, embeds=gallery_pieces)
         return container
 
     async def add_star(
-        self, starboard: GuildStarboard, message_id: int
+        self, starboard: GuildStarboard, channel_id: int, message_id: int
     ) -> None:
         guild: Optional[discord.Guild] = starboard.guild
         if guild is None:
@@ -336,11 +330,14 @@ class Starboard(commands.Cog):
             async with self.bot.pool.acquire(timeout=50.0) as connection:
                 # perform transaction
                 await self._add_star(
-                    starboard, message_id, guild_id, connection=connection
+                    starboard=starboard,
+                    channel_id=channel_id,
+                    message_id=message_id,
+                    pg_conn=connection,
                 )
 
     async def remove_star(
-        self, starboard: GuildStarboard, message_id: int
+        self, starboard: GuildStarboard, channel_id: int, message_id: int
     ) -> None:
         guild: Optional[discord.Guild] = starboard.guild
         if guild is None:
@@ -360,39 +357,32 @@ class Starboard(commands.Cog):
             async with self.bot.pool.acquire(timeout=50.0) as connection:
                 # perform transaction
                 await self._remove_star(
-                    starboard, message_id, guild_id, connection=connection
+                    starboard=starboard,
+                    channel_id=channel_id,
+                    message_id=message_id,
+                    pg_conn=connection,
                 )
 
     async def _add_star(
-        self,
-        starboard: GuildStarboard,
-        message_id: int,
-        guild_id: int,
-        *,
-        connection,
+        self, starboard: GuildStarboard, channel_id: int, message_id: int, *, pg_conn
     ) -> None:
-        """Creates a new starboard entry.
+        """Adds a star to a message.
 
         Args:
             starboard (GuildStarboard): The Starboard channel for the guild.
+            channel_id (int): The channel ID where the message was starred from.
             message_id (int): The message ID to be tracked
-            guild_id (int): The Guild ID the starboard resides in
         """
 
     async def _remove_star(
-        self,
-        starboard: GuildStarboard,
-        message_id: int,
-        guild_id: int,
-        *,
-        connection,
+        self, starboard: GuildStarboard, channel_id: int, message_id: int, *, pg_conn
     ) -> None:
-        """Removes a star from an entry, or deletes the entry itself under threshold contraints.
+        """Removes a star from a message.
 
         Args:
             starboard (GuildStarboard): The Starboard channel for the guild.
+            channel_id (int): The channel ID where the message was unstarred from.
             message_id (int): The message ID to be tracked
-            guild_id (int): The Guild ID the starboard resides in
         """
 
 

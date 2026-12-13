@@ -5,10 +5,10 @@
         "--disable=missing-module-docstring",
         "--disable=missing-class-docstring",
         "--disable=missing-function-docstring",
-        "--max-line-length=79"
+        "--max-line-length=88"
     ],
     "black-formatter.args": [
         "--line-length",
-        "79"
+        "88"
     ]
 }
