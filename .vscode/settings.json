@@ -1,12 +1,6 @@
 {
     "python.analysis.autoImportCompletions": false,
     "python.analysis.languageServerMode": "full",
-    "pylint.args": [
-        "--disable=missing-module-docstring",
-        "--disable=missing-class-docstring",
-        "--disable=missing-function-docstring",
-        "--max-line-length=88"
-    ],
     "black-formatter.args": [
         "--line-length",
         "88"

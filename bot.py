@@ -1,5 +1,5 @@
 from logging import Logger
-from typing import Any, Type, Union
+from typing import Any
 
 import asyncpg
 import discord
@@ -7,7 +7,7 @@ from discord import Client, Intents, Message
 from discord.ext import commands
 
 from cogs.utils.config import Config
-from cogs.utils.context import GuildContext, RContext
+from cogs.utils.context import RContext
 from cogs.utils.logging import LogHandler
 
 
@@ -23,10 +23,10 @@ class RSharp(commands.Bot):
 
     async def get_context(
         self,
-        origin: Union[discord.Message, discord.Interaction[Client]],
+        origin: discord.Message | discord.Interaction[Client],
         /,
         *,
-        cls: Type[commands.Context[Any]] = RContext,
+        cls: type[commands.Context[Any]] = RContext,
     ) -> RContext:
         return await super().get_context(origin, cls=RContext)
 

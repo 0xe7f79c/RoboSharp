@@ -1,20 +1,16 @@
 import asyncio
-from typing import TYPE_CHECKING, Dict, List, Optional, Union
+from typing import TYPE_CHECKING
 
 import asyncpg
 import discord
 from discord.app_commands import AppCommandError
-from discord.ext import commands
+from discord.ext import commands, tasks
 from discord.ext.commands._types import Check
-from discord.ext import tasks
+
 from cogs.utils.context import GuildContext
 
 if TYPE_CHECKING:
     from ..bot import RSharp
-
-
-class ValidStarChannel(discord.TextChannel):
-    pass
 
 
 MAX_FIELD_LEN = 1000
@@ -32,26 +28,26 @@ THUMBNAIL_TYPES = ("gifv", "image", "video")
 
 class GuildStarboard:
     def __init__(self, bot: RSharp, guild_id: int, record: asyncpg.Record) -> None:
-        self.bot: RSharp = bot
+        self.bot = bot
         self.guild_id: int = guild_id
 
         if record is not None:
-            self.channel_id: int = record["channel_id"]
+            self.channel_id = record["channel_id"]
             self.post_requirement: int = record["post_requirement"]
             self.created_on = record["created_on"]
             self.locked: bool = record["locked"]
         else:
-            self.channel_id: int = None
+            self.channel_id = None
 
     @property
-    def channel(self) -> Optional[discord.TextChannel]:
-        channel = self.bot.get_channel(self.channel_id)
+    def channel(self) -> discord.TextChannel | None:
+        channel = self.bot.get_channel(self.channel_id)  # type: ignore
         if not isinstance(channel, discord.TextChannel):
             return None
         return channel
 
     @property
-    def guild(self) -> Optional[discord.Guild]:
+    def guild(self) -> discord.Guild | None:
         guild = self.bot.get_guild(self.guild_id)
         if guild is None:
             return None
@@ -89,18 +85,18 @@ class StarboardError(ValueError, AppCommandError):
 
 class StarMessageContainer:
     def __init__(
-        self, heading: str, embeds: Union[List[discord.Embed], discord.Embed]
+        self, heading: str, embeds: list[discord.Embed] | discord.Embed
     ) -> None:
         self.heading = heading
-        self.embeds: Union[List[discord.Embed], discord.Embed] = embeds
+        self.embeds: list[discord.Embed] | discord.Embed = embeds
 
         if isinstance(self.embeds, list):
             self.embed = self.embeds
         else:
             self.embed = [self.embeds]
 
-    async def send_to(self, starboard: GuildStarboard) -> Optional[discord.Message]:
-        channel: Optional[discord.TextChannel] = starboard.channel
+    async def send_to(self, starboard: GuildStarboard) -> discord.Message | None:
+        channel: discord.TextChannel | None = starboard.channel
         if channel:
             return await channel.send(content=self.heading, embeds=self.embed)
         else:
@@ -114,10 +110,10 @@ class Starboard(commands.Cog):
         self.bot = bot
         self.pool = bot.pool
 
-        self._guild_transaction_lock: Dict[int, asyncio.Lock] = {}
-        self._message_locks: Dict[int, asyncio.Lock] = {}
+        self._guild_transaction_lock: dict[int, asyncio.Lock] = {}
+        self._message_locks: dict[int, asyncio.Lock] = {}
 
-        self._message_cache: Dict[int, discord.Message] = {}
+        self._message_cache: dict[int, discord.Message] = {}
         self.cleanup_loop.start()
 
     def cog_emoji(self) -> str:
@@ -138,7 +134,7 @@ class Starboard(commands.Cog):
 
     async def get_message(
         self, channel_id: int, message_id: int
-    ) -> Optional[discord.Message]:
+    ) -> discord.Message | None:
         if not message_id in self._message_locks:
             self._message_locks[message_id] = asyncio.Lock()
 
@@ -149,7 +145,7 @@ class Starboard(commands.Cog):
 
     async def _get_message(
         self, channel_id: int, message_id: int, *, stale: bool = False
-    ) -> Optional[discord.Message]:
+    ) -> discord.Message | None:
         """Safe method that fetches or adds a messagefrom the internal processing cache.
 
         Args:
@@ -248,7 +244,7 @@ class Starboard(commands.Cog):
         if len(content) > MAX_FIELD_LEN:
             content = f"{content[:MAX_FIELD_LEN]}..."
 
-        image_urls: List[str] = []
+        image_urls: list[str] = []
         attachments = message.attachments
         if attachments != []:
             for attachment in attachments:
@@ -262,11 +258,11 @@ class Starboard(commands.Cog):
             inner_embed: discord.Embed = message.embeds[0]
             if inner_embed.type in THUMBNAIL_TYPES:
                 if inner_embed.image:
-                    url: Optional[str] = inner_embed.image.url
+                    url: str | None = inner_embed.image.url
                     if url:
                         image_urls.append(url)
                 elif inner_embed.thumbnail:
-                    url: Optional[str] = inner_embed.thumbnail.url
+                    url: str | None = inner_embed.thumbnail.url
                     if url:
                         image_urls.append(url)
 
@@ -312,7 +308,7 @@ class Starboard(commands.Cog):
     async def add_star(
         self, starboard: GuildStarboard, channel_id: int, message_id: int
     ) -> None:
-        guild: Optional[discord.Guild] = starboard.guild
+        guild: discord.Guild | None = starboard.guild
         if guild is None:
             return
 
@@ -327,7 +323,12 @@ class Starboard(commands.Cog):
             if starboard.locked:
                 return
 
-            async with self.bot.pool.acquire(timeout=50.0) as connection:
+            # guarantee the lock is acquired for the message ID
+            if message_id not in self._message_locks:
+                self._message_locks[message_id] = asyncio.Lock()
+
+            msg_lock = self._message_locks[message_id]
+            async with msg_lock, self.pool.acquire(timeout=50.0) as connection:
                 # perform transaction
                 await self._add_star(
                     starboard=starboard,
@@ -339,7 +340,7 @@ class Starboard(commands.Cog):
     async def remove_star(
         self, starboard: GuildStarboard, channel_id: int, message_id: int
     ) -> None:
-        guild: Optional[discord.Guild] = starboard.guild
+        guild: discord.Guild | None = starboard.guild
         if guild is None:
             return
 
@@ -350,11 +351,17 @@ class Starboard(commands.Cog):
 
         guild_lock: asyncio.Lock = self._guild_transaction_lock[guild_id]
         async with guild_lock:
+
             # if its locked dont do anything
             if starboard.locked:
                 return
 
-            async with self.bot.pool.acquire(timeout=50.0) as connection:
+            # guarantee the lock is acquired for the message ID
+            if message_id not in self._message_locks:
+                self._message_locks[message_id] = asyncio.Lock()
+
+            msg_lock: asyncio.Lock = self._message_locks[message_id]
+            async with msg_lock, self.bot.pool.acquire(timeout=50.0) as connection:
                 # perform transaction
                 await self._remove_star(
                     starboard=starboard,
@@ -374,6 +381,21 @@ class Starboard(commands.Cog):
             message_id (int): The message ID to be tracked
         """
 
+        message: discord.Message | None = await self.get_message(channel_id, message_id)
+        if message is None:
+            raise StarboardError("\N{NO ENTRY} Unable to retrieve message.")
+
+        threshold: int = starboard.post_requirement
+        stars = 0
+        for reaction in message.reactions:
+            if str(reaction.emoji) == "\N{WHITE MEDIUM STAR}":
+                stars += 1
+
+        if stars < threshold:
+            return
+
+        # todo
+
     async def _remove_star(
         self, starboard: GuildStarboard, channel_id: int, message_id: int, *, pg_conn
     ) -> None:
@@ -384,6 +406,12 @@ class Starboard(commands.Cog):
             channel_id (int): The channel ID where the message was unstarred from.
             message_id (int): The message ID to be tracked
         """
+
+        message: discord.Message | None = await self.get_message(channel_id, message_id)
+        if message is None:
+            raise StarboardError("\N{NO ENTRY} Unable to retrieve message.")
+
+        # todo
 
 
 async def setup(bot: RSharp) -> None:

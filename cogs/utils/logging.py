@@ -16,6 +16,6 @@ class LogHandler:
         self.logger.addHandler(self.handler)
         return self
 
-    async def __aexit__(self, exc_type: any, exc: any, tb: any) -> None:
+    async def __aexit__(self, exc_type, exc, tb) -> None:
         for handler in self.logger.handlers:
             handler.close()

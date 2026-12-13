@@ -24,7 +24,7 @@ class ConfigReader:
     def read(self) -> ResolvedConfig:
         config: dict[str, str] = {}
         file_name: str = self.path.name
-        with Path.open(file_name) as file:
+        with Path.open(file_name) as file:  # type: ignore
             contents = file.read()
             config = json.loads(contents)
 
