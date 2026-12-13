@@ -31,7 +31,9 @@ THUMBNAIL_TYPES = ("gifv", "image", "video")
 
 
 class GuildStarboard:
-    def __init__(self, bot: RSharp, guild_id: int, record: asyncpg.Record) -> None:
+    def __init__(
+        self, bot: RSharp, guild_id: int, record: asyncpg.Record
+    ) -> None:
         self.bot = bot
         self.guild_id = guild_id
 
@@ -99,7 +101,9 @@ class StarMessageContainer:
         else:
             self.embed = [self.embeds]
 
-    async def send_to(self, starboard: GuildStarboard) -> Optional[discord.Message]:
+    async def send_to(
+        self, starboard: GuildStarboard
+    ) -> Optional[discord.Message]:
         channel: Optional[discord.TextChannel] = starboard.channel
         if channel:
             return await channel.send(content=self.heading, embeds=self.embed)
@@ -127,7 +131,7 @@ class Starboard(commands.Cog):
     async def cleanup_loop(self) -> None:
         """Looping task to clear stale messages (that is, message that arent locked)."""
         mutable = list(self._message_cache.items())
-        for message_id, message in mutable:
+        for message_id, _ in mutable:
             # check lock first so we dont wipe it out on the first pass
             lock = self._message_locks[message_id]
             if lock.locked():
@@ -302,12 +306,18 @@ class Starboard(commands.Cog):
                 )
 
         embed.add_field(
-            name="Original message", value=f"[Jump!]({original_jump_url})", inline=False
+            name="Original message",
+            value=f"[Jump!]({original_jump_url})",
+            inline=False,
         )
-        container = StarMessageContainer(heading=heading, embeds=gallery_pieces)
+        container = StarMessageContainer(
+            heading=heading, embeds=gallery_pieces
+        )
         return container
 
-    async def add_star(self, starboard: GuildStarboard, message_id: int) -> None:
+    async def add_star(
+        self, starboard: GuildStarboard, message_id: int
+    ) -> None:
         guild: Optional[discord.Guild] = starboard.guild
         if guild is None:
             return
@@ -329,7 +339,9 @@ class Starboard(commands.Cog):
                     starboard, message_id, guild_id, connection=connection
                 )
 
-    async def remove_star(self, starboard: GuildStarboard, message_id: int) -> None:
+    async def remove_star(
+        self, starboard: GuildStarboard, message_id: int
+    ) -> None:
         guild: Optional[discord.Guild] = starboard.guild
         if guild is None:
             return
@@ -352,7 +364,12 @@ class Starboard(commands.Cog):
                 )
 
     async def _add_star(
-        self, starboard: GuildStarboard, message_id: int, guild_id: int, *, connection
+        self,
+        starboard: GuildStarboard,
+        message_id: int,
+        guild_id: int,
+        *,
+        connection,
     ) -> None:
         """Creates a new starboard entry.
 
@@ -363,7 +380,12 @@ class Starboard(commands.Cog):
         """
 
     async def _remove_star(
-        self, starboard: GuildStarboard, message_id: int, guild_id: int, *, connection
+        self,
+        starboard: GuildStarboard,
+        message_id: int,
+        guild_id: int,
+        *,
+        connection,
     ) -> None:
         """Removes a star from an entry, or deletes the entry itself under threshold contraints.
 

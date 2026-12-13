@@ -52,7 +52,11 @@ class BannedEmojiConfig:
 
 class BanEmojiPages(discord.ui.View):
     def __init__(
-        self, author_id: int, record_list: List[BannedEmojiConfig], *, timeout=180
+        self,
+        author_id: int,
+        record_list: List[BannedEmojiConfig],
+        *,
+        timeout=180,
     ):
         super().__init__(timeout=timeout)
         self.embed = discord.Embed(
@@ -62,7 +66,9 @@ class BanEmojiPages(discord.ui.View):
 
         # ghetto pagination but idgaf
         self.pages = (
-            list(batched(record_list, n=EMOJI_PER_PAGE)) if record_list else [()]
+            list(batched(record_list, n=EMOJI_PER_PAGE))
+            if record_list
+            else [()]
         )
         self.num_pages = len(self.pages)
         self.current_page = 0
@@ -83,7 +89,9 @@ class BanEmojiPages(discord.ui.View):
             if reason is None:
                 reason = "No reason given."
             self.embed.add_field(
-                name=f"ID: `{emoji_id}`", value=f"Reason: `{reason}`", inline=False
+                name=f"ID: `{emoji_id}`",
+                value=f"Reason: `{reason}`",
+                inline=False,
             )
 
     @discord.ui.button(label="<<")
@@ -108,9 +116,13 @@ class BanEmojiPages(discord.ui.View):
         else:
             await interaction.response.defer()
 
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+    async def interaction_check(
+        self, interaction: discord.Interaction
+    ) -> bool:
         if interaction.user.id != self.author_id:
-            await interaction.followup.send("I did not ask you.", ephemeral=True)
+            await interaction.followup.send(
+                "I did not ask you.", ephemeral=True
+            )
             return False
         return True
 
@@ -136,7 +148,9 @@ class Admin(commands.Cog):
     async def get_default_role(self, guild_id: int) -> Optional[discord.Role]:
         """Returns the Guilds default role."""
         async with self.pool.acquire() as conn:
-            query = """SELECT role_id FROM GuildDefaultRole WHERE guild_id = $1"""
+            query = (
+                """SELECT role_id FROM GuildDefaultRole WHERE guild_id = $1"""
+            )
             record: asyncpg.Record = await conn.fetchrow(query, guild_id)
 
             if record is None:
@@ -167,7 +181,9 @@ class Admin(commands.Cog):
                         FROM BannedEmoji
                         WHERE guild_id=$1
                         AND emoji_id=$2"""
-            record: asyncpg.Record = await conn.fetchrow(query, guild_id, emoji_id)
+            record: asyncpg.Record = await conn.fetchrow(
+                query, guild_id, emoji_id
+            )
 
             if record is None:
                 # no banned emoji
@@ -177,7 +193,9 @@ class Admin(commands.Cog):
             return conf
 
     async def grab_emojis(self, guild_id: int) -> Optional[List[Tuple[int]]]:
-        query = """SELECT reason, emoji_id FROM BannedEmoji WHERE guild_id=$1"""
+        query = (
+            """SELECT reason, emoji_id FROM BannedEmoji WHERE guild_id=$1"""
+        )
         record = await self.pool.fetch(query, guild_id)
 
         if record is None or record == []:
@@ -209,7 +227,9 @@ class Admin(commands.Cog):
     async def ban(
         self,
         ctx: GuildContext,
-        emoji: discord.PartialEmoji = commands.parameter(converter=EmojiOrIDConverter),
+        emoji: discord.PartialEmoji = commands.parameter(
+            converter=EmojiOrIDConverter
+        ),
         *,
         reason: str = "No reason provided.",
     ) -> None:
@@ -246,7 +266,9 @@ class Admin(commands.Cog):
     async def bans(self, ctx: GuildContext) -> None:
         """Lists the currently banned emojis."""
 
-        query = """SELECT reason, emoji_id FROM BannedEmoji WHERE guild_id=$1"""
+        query = (
+            """SELECT reason, emoji_id FROM BannedEmoji WHERE guild_id=$1"""
+        )
         record = await self.pool.fetch(query, ctx.guild.id)
 
         if record is None or record == []:

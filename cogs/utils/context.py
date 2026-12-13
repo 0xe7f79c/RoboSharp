@@ -40,14 +40,20 @@ class ConfirmView(discord.ui.View):
         self.value: Optional[bool] = None
         self.author_id = author_id
 
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+    async def interaction_check(
+        self, interaction: discord.Interaction
+    ) -> bool:
         if interaction.user.id != self.author_id:
-            await interaction.response.send_message("I didn't ask you.", ephemeral=True)
+            await interaction.response.send_message(
+                "I didn't ask you.", ephemeral=True
+            )
             return False
         return True
 
     @discord.ui.button(
-        label="Yes", emoji="\N{WHITE HEAVY CHECK MARK}", style=discord.ButtonStyle.green
+        label="Yes",
+        emoji="\N{WHITE HEAVY CHECK MARK}",
+        style=discord.ButtonStyle.green,
     )
     async def confirm(
         self, interaction: discord.Interaction, button: discord.ui.Button
@@ -59,7 +65,9 @@ class ConfirmView(discord.ui.View):
     @discord.ui.button(
         label="No", emoji="\N{CROSS MARK}", style=discord.ButtonStyle.danger
     )
-    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def cancel(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
         self.value = False
         await interaction.response.defer()
         self.stop()
@@ -87,7 +95,9 @@ class RContext(commands.Context):
         """
         view = ConfirmView(author_id=self.author.id)
         message = await self.send(
-            embed=ConfirmationEmbed(title=title, text=msg), view=view, ephemeral=True
+            embed=ConfirmationEmbed(title=title, text=msg),
+            view=view,
+            ephemeral=True,
         )
         await view.wait()
         return view.value
